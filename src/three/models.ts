@@ -150,6 +150,8 @@ export interface ResidentRig {
   headGroup: THREE.Group;
   woodBadge: THREE.Mesh;
   stoneBadge: THREE.Mesh;
+  fishingRod: THREE.Group;
+  mallet: THREE.Group;
 }
 
 /** Expressive 10+ part articulated islander grounded bottom-center at y = 0. */
@@ -241,6 +243,34 @@ export function createResidentModel(name: ResidentName, pal: MaterialPalette): R
   const rHand = new THREE.Mesh(handGeo, pal.skin);
   rHand.position.set(0.04, -0.28, 0.02);
   rightArm.add(rArmMesh, rHand);
+
+  // Procedural bamboo fishing rod attached to right hand (shown during 'fish')
+  const fishingRod = new THREE.Group();
+  fishingRod.position.set(0.04, -0.28, 0.05);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, 1.35, 6), pal.woodPlank);
+  pole.rotation.x = Math.PI * 0.36;
+  pole.position.set(0, 0.26, 0.58);
+  const line = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.9, 4), pal.scarfCream);
+  line.position.set(0, 0.12, 1.18);
+  const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), pal.flameOuter);
+  bobber.position.set(0, -0.32, 1.18);
+  fishingRod.add(pole, line, bobber);
+  fishingRod.visible = false;
+  rightArm.add(fishingRod);
+
+  // Procedural builder's wooden mallet attached to right hand (shown during 'build')
+  const mallet = new THREE.Group();
+  mallet.position.set(0.04, -0.28, 0.04);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.32, 6), pal.woodPlank);
+  handle.rotation.x = Math.PI / 2;
+  handle.position.z = 0.14;
+  const headM = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.18, 8), pal.woodDark);
+  headM.rotation.z = Math.PI / 2;
+  headM.position.z = 0.28;
+  mallet.add(handle, headM);
+  mallet.visible = false;
+  rightArm.add(mallet);
+
   bodyGroup.add(leftArm, rightArm);
 
   // Head + facial features + unique hat
@@ -298,7 +328,19 @@ export function createResidentModel(name: ResidentName, pal: MaterialPalette): R
   }
 
   enableShadows(root, true, true);
-  return { root, bodyGroup, leftLeg, rightLeg, leftArm, rightArm, headGroup, woodBadge, stoneBadge };
+  return {
+    root,
+    bodyGroup,
+    leftLeg,
+    rightLeg,
+    leftArm,
+    rightArm,
+    headGroup,
+    woodBadge,
+    stoneBadge,
+    fishingRod,
+    mallet,
+  };
 }
 
 /** 6-part tied bundle of cut logs (wood pickup). */
@@ -721,5 +763,122 @@ export function createShelterModel(pal: MaterialPalette): THREE.Group {
   group.add(roofLeft, roofRight, ridge, miniLantern);
   enableShadows(group, true, true);
   miniLantern.castShadow = false;
+  return group;
+}
+
+/** 10-part blooming wooden flowerbed planter grounded at y = 0. */
+export function createFlowerbedModel(pal: MaterialPalette, variant: number): THREE.Group {
+  const group = new THREE.Group();
+  addContactShadow(group, pal.contactShadow, 0.68);
+
+  // Cedar border box + rich soil mound
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.2, 0.78), pal.woodPlank);
+  box.position.y = 0.1;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.045, 0.84), pal.woodDark);
+  trim.position.y = 0.21;
+  const soil = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.08, 0.66), pal.bark);
+  soil.position.y = 0.18;
+  group.add(box, trim, soil);
+
+  // Stems & colorful blooms
+  const stemGeo = new THREE.CylinderGeometry(0.015, 0.02, 0.26, 6);
+  const bloomGeo = new THREE.DodecahedronGeometry(0.085, 0);
+  const petalMats = [pal.blossom, pal.flameInner, pal.scarfCream, pal.hatBeret];
+
+  const spots: Array<[number, number]> = [
+    [-0.36, -0.14],
+    [-0.12, 0.12],
+    [0.08, -0.12],
+    [0.34, 0.08],
+    [0.24, -0.16],
+    [-0.28, 0.15],
+  ];
+  spots.forEach(([fx, fz], idx) => {
+    const h = 0.2 + ((idx * 37 + Math.floor(variant * 100)) % 10) * 0.014;
+    const stem = new THREE.Mesh(stemGeo, pal.pineLight);
+    stem.position.set(fx, 0.22 + h * 0.45, fz);
+    const bloom = new THREE.Mesh(bloomGeo, petalMats[(idx + Math.floor(variant * 4)) % petalMats.length]);
+    bloom.position.set(fx, 0.24 + h, fz);
+    bloom.scale.set(1.1, 0.7, 1.1);
+    group.add(stem, bloom);
+  });
+
+  group.rotation.y = Math.floor(variant * 4) * (Math.PI / 2) * 0.5;
+  enableShadows(group, true, true);
+  return group;
+}
+
+/** 6-part balanced zen stone cairn / island wish tower. */
+export function createCairnModel(pal: MaterialPalette, variant: number): THREE.Group {
+  const group = new THREE.Group();
+  addContactShadow(group, pal.contactShadow, 0.48);
+
+  const layers: Array<[number, number, number, THREE.Material]> = [
+    [0.36, 0.16, 0.08, pal.stoneDark],
+    [0.28, 0.14, 0.22, pal.stone],
+    [0.22, 0.12, 0.34, pal.stoneWarm],
+    [0.16, 0.1, 0.45, pal.stone],
+    [0.1, 0.08, 0.54, pal.stoneWarm],
+  ];
+  layers.forEach(([rad, h, y, mat], i) => {
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), mat);
+    rock.scale.set(1.15, h / rad, 1.0);
+    rock.position.set((i % 2 === 0 ? 1 : -1) * 0.015, y, 0);
+    rock.rotation.y = variant * Math.PI * 2 + i * 0.9;
+    group.add(rock);
+  });
+
+  // Small moss tuft at base
+  const moss = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), pal.moss);
+  moss.scale.set(1.2, 0.4, 1.0);
+  moss.position.set(0.28, 0.05, 0.14);
+  group.add(moss);
+
+  enableShadows(group, true, true);
+  return group;
+}
+
+/** 10-part island stone water well with pitched cedar roof. */
+export function createWellModel(pal: MaterialPalette): THREE.Group {
+  const group = new THREE.Group();
+  addContactShadow(group, pal.contactShadow, 0.65);
+
+  // Stone base cylinder + rim
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.52, 12), pal.stone);
+  base.position.y = 0.26;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.075, 8, 16), pal.stoneDark);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.52;
+
+  // Shimmering water interior disc
+  const water = new THREE.Mesh(
+    new THREE.CircleGeometry(0.39, 14),
+    new THREE.MeshStandardMaterial({ color: 0x2c8ca8, roughness: 0.15, metalness: 0.25 }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.42;
+
+  // Twin side posts + crank bar + bucket
+  const postL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 0.08), pal.woodDark);
+  postL.position.set(-0.44, 0.86, 0);
+  const postR = postL.clone();
+  postR.position.x = 0.44;
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.98, 8), pal.iron);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.y = 0.92;
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.16, 10), pal.woodPlank);
+  bucket.position.y = 0.68;
+
+  // Pitched shingle roof
+  const roofGeo = new THREE.BoxGeometry(1.18, 0.06, 0.62);
+  const roofL = new THREE.Mesh(roofGeo, pal.shingle);
+  roofL.position.set(0, 1.38, -0.22);
+  roofL.rotation.x = -0.52;
+  const roofR = new THREE.Mesh(roofGeo, pal.shingle);
+  roofR.position.set(0, 1.38, 0.22);
+  roofR.rotation.x = 0.52;
+
+  group.add(base, rim, water, postL, postR, bar, bucket, roofL, roofR);
+  enableShadows(group, true, true);
   return group;
 }

@@ -5,13 +5,16 @@ import type {
   CameraPreset,
   IslandWorldState,
   ProjectedLabel,
+  ResidentActivity,
   ResidentName,
   SelectedTarget,
   TimeOfDay,
 } from '../types/sandbox';
-import { RESIDENT_META } from '../sim/sandboxEngine';
+import { ACTIVITY_LABELS, RESIDENT_META } from '../sim/sandboxEngine';
 import {
+  createCairnModel,
   createCampfireModel,
+  createFlowerbedModel,
   createLanternModel,
   createMaterialPalette,
   createPathTileModel,
@@ -20,6 +23,7 @@ import {
   createSignpostModel,
   createStoneClusterModel,
   createTreeModel,
+  createWellModel,
   createWoodPileModel,
   createBenchModel,
   type MaterialPalette,
@@ -160,9 +164,12 @@ interface ResidentAnimState {
   targetPos: THREE.Vector3;
   startPos: THREE.Vector3;
   moveT: number; // 0..1
+  moveSpeed: number;
   currentFacing: number;
   targetFacing: number;
   phaseOffset: number;
+  activity: ResidentActivity;
+  activityUntil: number;
 }
 
 export interface SceneCallbacks {
@@ -536,9 +543,32 @@ export class IslandSceneManager {
     this.scene.add(this.hoverRing, this.selectRing);
   }
 
+  private groundHeightAt(wx: number, wz: number, size: number): number {
+    const boardSpan = size * TILE_SIZE;
+    const plateauRadius = boardSpan * 0.72 + 1.4;
+    const dist = Math.hypot(wx, wz);
+    if (dist <= plateauRadius - 0.15) {
+      return GROUND_Y;
+    }
+    // Check if standing on south-east wooden pier (rotated +0.25 rad around Y)
+    const angle = Math.atan2(wz, wx);
+    const pierAngle = Math.PI / 2 - 0.25;
+    let angleDiff = angle - pierAngle;
+    while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+    while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+    if (Math.abs(angleDiff) < 0.22 && dist > plateauRadius + 0.6) {
+      return -0.28;
+    }
+    // Sloping sandy beach rim
+    const t = THREE.MathUtils.clamp((dist - (plateauRadius - 0.15)) / 1.5, 0, 1);
+    return THREE.MathUtils.lerp(GROUND_Y, -0.22, t);
+  }
+
   private gridToWorld(gx: number, gy: number, size: number, out: THREE.Vector3): THREE.Vector3 {
     const half = (size - 1) / 2;
-    return out.set((gx - half) * TILE_SIZE, GROUND_Y, (gy - half) * TILE_SIZE);
+    const wx = (gx - half) * TILE_SIZE;
+    const wz = (gy - half) * TILE_SIZE;
+    return out.set(wx, this.groundHeightAt(wx, wz, size), wz);
   }
 
   /** Rebuild organic coastal island terrain & playable grid pads when grid size changes. */
@@ -852,19 +882,21 @@ export class IslandSceneManager {
       }
     }
 
-    // 2. Sync residents & initiate smooth walk transitions
+    // 2. Sync residents & initiate smooth free-roaming transitions + activity states
     for (let i = 0; i < world.actors.length; i++) {
       const actor = world.actors[i];
       let anim = this.residentAnims.get(actor.name);
       this.gridToWorld(actor.x, actor.y, world.size, _vec3A);
 
-      // Slight offset if two residents share the exact same tile
-      const sameTilePeers = world.actors.filter((a) => a.x === actor.x && a.y === actor.y);
-      if (sameTilePeers.length > 1) {
-        const peerIndex = sameTilePeers.findIndex((a) => a.name === actor.name);
-        const offsetAngle = (peerIndex / sameTilePeers.length) * Math.PI * 2 + 0.5;
-        _vec3A.x += Math.cos(offsetAngle) * 0.42;
-        _vec3A.z += Math.sin(offsetAngle) * 0.42;
+      // Slight organic separation if two residents stand on nearly the exact same spot
+      const veryClosePeers = world.actors.filter(
+        (a) => Math.hypot(a.x - actor.x, a.y - actor.y) < 0.25,
+      );
+      if (veryClosePeers.length > 1) {
+        const peerIndex = veryClosePeers.findIndex((a) => a.name === actor.name);
+        const offsetAngle = (peerIndex / veryClosePeers.length) * Math.PI * 2 + 0.5;
+        _vec3A.x += Math.cos(offsetAngle) * 0.44;
+        _vec3A.z += Math.sin(offsetAngle) * 0.44;
       }
 
       if (!anim) {
@@ -872,12 +904,11 @@ export class IslandSceneManager {
         rig.root.position.copy(_vec3A);
         rig.root.rotation.y = actor.facing;
 
-        // Invisible simplified collider on Layer 1 for easy resident clicking
         const hitBox = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.42, 0.42, 1.35, 8),
+          new THREE.CylinderGeometry(0.45, 0.45, 1.4, 8),
           new THREE.MeshBasicMaterial({ visible: false }),
         );
-        hitBox.position.y = 0.68;
+        hitBox.position.y = 0.7;
         hitBox.layers.set(1);
         hitBox.userData = { kind: 'resident', name: actor.name };
         rig.root.add(hitBox);
@@ -890,22 +921,31 @@ export class IslandSceneManager {
           targetPos: _vec3A.clone(),
           startPos: _vec3A.clone(),
           moveT: 1,
+          moveSpeed: 1.6,
           currentFacing: actor.facing,
           targetFacing: actor.facing,
           phaseOffset: i * 2.1,
+          activity: actor.activity,
+          activityUntil: actor.activityUntil,
         };
         this.residentAnims.set(actor.name, anim);
       } else {
-        const distSq = anim.targetPos.distanceToSquared(_vec3A);
-        if (distSq > 0.01) {
+        const dist = anim.targetPos.distanceTo(_vec3A);
+        if (dist > 0.08) {
           anim.startPos.copy(anim.currentPos);
           anim.targetPos.copy(_vec3A);
           anim.moveT = 0;
+          const baseSpeed = actor.activity === 'sprint' ? 4.4 : 2.55;
+          anim.moveSpeed = Math.max(0.55, Math.min(2.6, baseSpeed / Math.max(dist, 0.8)));
           anim.targetFacing = Math.atan2(
             anim.targetPos.x - anim.startPos.x,
             anim.targetPos.z - anim.startPos.z,
           );
+        } else {
+          anim.targetFacing = actor.facing;
         }
+        anim.activity = actor.activity;
+        anim.activityUntil = actor.activityUntil;
       }
 
       // Show/hide carried wood & stone badges on resident backpack
@@ -955,6 +995,12 @@ export class IslandSceneManager {
       mesh = createTreeModel(this.palette, tile.variant);
     } else if (tile.structure === 'shelter') {
       mesh = createShelterModel(this.palette);
+    } else if (tile.structure === 'flowerbed') {
+      mesh = createFlowerbedModel(this.palette, tile.variant);
+    } else if (tile.structure === 'cairn') {
+      mesh = createCairnModel(this.palette, tile.variant);
+    } else if (tile.structure === 'well') {
+      mesh = createWellModel(this.palette);
     } else if (tile.item === 'wood') {
       mesh = createWoodPileModel(this.palette);
     } else if (tile.item === 'stone') {
@@ -1257,39 +1303,160 @@ export class IslandSceneManager {
       }
     }
 
-    // 4. Animate residents (smooth tile walking, leg/arm swing, hop arc, idle breathing)
+    // 4. Animate expressive free-roaming residents (walk, sprint, sit, warm, dance, wave, fish, build, chat)
+    const wallNow = Date.now();
     for (const anim of this.residentAnims.values()) {
       const isMoving = anim.moveT < 1;
+      const act = anim.activity;
+      const rig = anim.rig;
+
+      // Toggle contextual hand props
+      rig.fishingRod.visible = !isMoving && act === 'fish';
+      rig.mallet.visible = !isMoving && act === 'build' && wallNow < anim.activityUntil;
+
       if (isMoving) {
-        anim.moveT = Math.min(1, anim.moveT + dt * 2.15);
+        anim.moveT = Math.min(1, anim.moveT + dt * anim.moveSpeed);
         const smoothT = anim.moveT * anim.moveT * (3 - 2 * anim.moveT);
         anim.currentPos.lerpVectors(anim.startPos, anim.targetPos, smoothT);
-        const hop = Math.sin(anim.moveT * Math.PI) * 0.24;
-        anim.rig.root.position.set(anim.currentPos.x, GROUND_Y + hop, anim.currentPos.z);
+        const groundY = this.groundHeightAt(anim.currentPos.x, anim.currentPos.z, this.currentSize);
+        const isSprint = act === 'sprint';
+        const hopAmp = isSprint ? 0.28 : 0.16;
+        const stepFreq = isSprint ? 16 : 11;
+        const hop = Math.abs(Math.sin(elapsed * stepFreq + anim.phaseOffset)) * hopAmp;
 
-        const stride = Math.sin(anim.moveT * Math.PI * 3) * 0.65;
-        anim.rig.leftLeg.rotation.x = stride;
-        anim.rig.rightLeg.rotation.x = -stride;
-        anim.rig.leftArm.rotation.x = -stride * 0.7;
-        anim.rig.rightArm.rotation.x = stride * 0.7;
+        rig.root.position.set(anim.currentPos.x, groundY + hop, anim.currentPos.z);
+        rig.bodyGroup.position.y = THREE.MathUtils.damp(rig.bodyGroup.position.y, 0, 10, dt);
+        rig.bodyGroup.rotation.x = THREE.MathUtils.damp(
+          rig.bodyGroup.rotation.x,
+          isSprint ? 0.16 : 0.05,
+          10,
+          dt,
+        );
+        rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 10, dt);
+
+        const stride = Math.sin(elapsed * stepFreq + anim.phaseOffset) * (isSprint ? 0.85 : 0.62);
+        rig.leftLeg.rotation.x = stride;
+        rig.rightLeg.rotation.x = -stride;
+        rig.leftArm.rotation.x = -stride * 0.75;
+        rig.rightArm.rotation.x = stride * 0.75;
+        rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0, 10, dt);
+        rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0, 10, dt);
       } else {
-        anim.rig.root.position.set(anim.currentPos.x, GROUND_Y, anim.currentPos.z);
-        anim.rig.leftLeg.rotation.x = THREE.MathUtils.damp(anim.rig.leftLeg.rotation.x, 0, 10, dt);
-        anim.rig.rightLeg.rotation.x = THREE.MathUtils.damp(anim.rig.rightLeg.rotation.x, 0, 10, dt);
-        anim.rig.leftArm.rotation.x = THREE.MathUtils.damp(anim.rig.leftArm.rotation.x, 0, 10, dt);
-        anim.rig.rightArm.rotation.x = THREE.MathUtils.damp(anim.rig.rightArm.rotation.x, 0, 10, dt);
-        // Gentle idle breathing & head curiosity look
-        const breath = Math.sin(elapsed * 2.3 + anim.phaseOffset);
-        anim.rig.bodyGroup.position.y = breath * 0.018;
-        anim.rig.headGroup.rotation.y = Math.sin(elapsed * 0.8 + anim.phaseOffset) * 0.22;
+        const groundY = this.groundHeightAt(anim.currentPos.x, anim.currentPos.z, this.currentSize);
+        rig.root.position.set(anim.currentPos.x, groundY, anim.currentPos.z);
+        rig.bodyGroup.rotation.x = THREE.MathUtils.damp(rig.bodyGroup.rotation.x, 0, 8, dt);
+
+        if (act === 'sit') {
+          // Relaxed seated pose on bench with dangling feet
+          rig.bodyGroup.position.y = THREE.MathUtils.damp(rig.bodyGroup.position.y, 0.16, 8, dt);
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(
+            rig.leftLeg.rotation.x,
+            -1.25 + Math.sin(elapsed * 2.2 + anim.phaseOffset) * 0.14,
+            8,
+            dt,
+          );
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(
+            rig.rightLeg.rotation.x,
+            -1.25 - Math.sin(elapsed * 2.2 + anim.phaseOffset) * 0.14,
+            8,
+            dt,
+          );
+          rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -0.35, 8, dt);
+          rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -0.35, 8, dt);
+          rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0.1, 8, dt);
+          rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, -0.1, 8, dt);
+          rig.headGroup.rotation.y = Math.sin(elapsed * 0.7 + anim.phaseOffset) * 0.32;
+        } else if (act === 'dance') {
+          // Joyful bounce + rhythmic spin + raised swaying arms
+          const bounce = Math.abs(Math.sin(elapsed * 7.5 + anim.phaseOffset)) * 0.24;
+          rig.bodyGroup.position.y = bounce;
+          rig.bodyGroup.rotation.y = Math.sin(elapsed * 3.8 + anim.phaseOffset) * 0.85;
+          rig.leftArm.rotation.x = -2.35 + Math.sin(elapsed * 7.5 + anim.phaseOffset) * 0.35;
+          rig.rightArm.rotation.x = -2.35 - Math.sin(elapsed * 7.5 + anim.phaseOffset) * 0.35;
+          rig.leftArm.rotation.z = 0.35;
+          rig.rightArm.rotation.z = -0.35;
+          rig.leftLeg.rotation.x = Math.sin(elapsed * 7.5 + anim.phaseOffset) * 0.35;
+          rig.rightLeg.rotation.x = -Math.sin(elapsed * 7.5 + anim.phaseOffset) * 0.35;
+          rig.headGroup.rotation.y = Math.sin(elapsed * 5.0) * 0.25;
+        } else if (act === 'wave') {
+          rig.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 4.5 + anim.phaseOffset)) * 0.06;
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, 0, 8, dt);
+          rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0, 8, dt);
+          rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, -2.55, 10, dt);
+          rig.rightArm.rotation.z = -0.3 + Math.sin(elapsed * 11) * 0.35;
+          rig.headGroup.rotation.y = Math.sin(elapsed * 3.0) * 0.18;
+        } else if (act === 'warm') {
+          // Rubbing & extending hands toward campfire
+          rig.bodyGroup.position.y = Math.sin(elapsed * 2.5 + anim.phaseOffset) * 0.015;
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = -1.15 + Math.sin(elapsed * 5.5) * 0.12;
+          rig.rightArm.rotation.x = -1.15 - Math.sin(elapsed * 5.5) * 0.12;
+          rig.leftArm.rotation.z = -0.25;
+          rig.rightArm.rotation.z = 0.25;
+          rig.headGroup.rotation.y = Math.sin(elapsed * 1.1) * 0.14;
+        } else if (act === 'fish') {
+          // Relaxed fishing pose on wooden pier with gentle rod bobbing
+          rig.bodyGroup.position.y = Math.sin(elapsed * 1.8 + anim.phaseOffset) * 0.012;
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, -0.2, 8, dt);
+          rig.rightArm.rotation.x = -0.95 + Math.sin(elapsed * 2.4) * 0.08;
+          rig.leftArm.rotation.z = 0;
+          rig.rightArm.rotation.z = 0;
+          rig.headGroup.rotation.y = Math.sin(elapsed * 0.6) * 0.18;
+        } else if (act === 'build' && wallNow < anim.activityUntil) {
+          // Upbeat hammering motion
+          rig.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 9)) * 0.04;
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = -0.5;
+          rig.rightArm.rotation.x = -1.35 + Math.sin(elapsed * 12) * 0.65;
+          rig.leftArm.rotation.z = 0;
+          rig.rightArm.rotation.z = 0;
+        } else if (act === 'chat') {
+          // Expressive talking gestures & nods
+          rig.bodyGroup.position.y = Math.sin(elapsed * 3.4 + anim.phaseOffset) * 0.025;
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = -0.45 + Math.sin(elapsed * 6.2 + anim.phaseOffset) * 0.25;
+          rig.rightArm.rotation.x = -0.45 - Math.sin(elapsed * 6.2 + anim.phaseOffset) * 0.25;
+          rig.leftArm.rotation.z = 0.14;
+          rig.rightArm.rotation.z = -0.14;
+          rig.headGroup.rotation.y = Math.sin(elapsed * 2.4 + anim.phaseOffset) * 0.16;
+        } else {
+          // Calm idle breathing & curious looking around
+          rig.bodyGroup.position.y = THREE.MathUtils.damp(
+            rig.bodyGroup.position.y,
+            Math.sin(elapsed * 2.3 + anim.phaseOffset) * 0.018,
+            8,
+            dt,
+          );
+          rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, 0, 8, dt);
+          rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x, 0, 10, dt);
+          rig.rightLeg.rotation.x = THREE.MathUtils.damp(rig.rightLeg.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.x = THREE.MathUtils.damp(rig.leftArm.rotation.x, 0, 10, dt);
+          rig.rightArm.rotation.x = THREE.MathUtils.damp(rig.rightArm.rotation.x, 0, 10, dt);
+          rig.leftArm.rotation.z = THREE.MathUtils.damp(rig.leftArm.rotation.z, 0, 10, dt);
+          rig.rightArm.rotation.z = THREE.MathUtils.damp(rig.rightArm.rotation.z, 0, 10, dt);
+          rig.headGroup.rotation.y = Math.sin(elapsed * 0.9 + anim.phaseOffset) * 0.28;
+        }
       }
 
       // Smooth shortest-angle facing turn
       let diff = anim.targetFacing - anim.currentFacing;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      anim.currentFacing += diff * (1 - Math.exp(-10 * dt));
-      anim.rig.root.rotation.y = anim.currentFacing;
+      anim.currentFacing += diff * (1 - Math.exp(-9 * dt));
+      rig.root.rotation.y = anim.currentFacing;
     }
 
     // 5. Drift clouds & seabirds
@@ -1365,7 +1532,7 @@ export class IslandSceneManager {
       const sy = ((-_vec3A.y + 1) / 2) * height;
       const inBounds = inFront && sx > 24 && sx < width - 24 && sy > 52 && sy < height - 60;
 
-      const hasRecentSpeech = actor.lastSpeech && nowMs - actor.lastSpeech.at < 7500;
+      const hasRecentSpeech = actor.lastSpeech && nowMs - actor.lastSpeech.at < 6800;
       labels.push({
         id: `res-${actor.name}`,
         kind: hasRecentSpeech ? 'speech' : 'resident',
@@ -1373,6 +1540,8 @@ export class IslandSceneManager {
         y: sy,
         visible: inBounds,
         title: actor.name,
+        subtitle: ACTIVITY_LABELS[actor.activity] || actor.mood,
+        recipient: hasRecentSpeech ? actor.lastSpeech!.to : undefined,
         body: hasRecentSpeech ? actor.lastSpeech!.text : undefined,
         accent: RESIDENT_META[actor.name].color,
       });

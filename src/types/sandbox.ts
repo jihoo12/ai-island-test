@@ -10,7 +10,10 @@ export type StructureKind =
   | 'campfire'
   | 'lantern'
   | 'tree'
-  | 'shelter';
+  | 'shelter'
+  | 'flowerbed'
+  | 'cairn'
+  | 'well';
 
 export type BuildTool =
   | 'inspect'
@@ -21,6 +24,9 @@ export type BuildTool =
   | 'lantern'
   | 'tree'
   | 'shelter'
+  | 'flowerbed'
+  | 'cairn'
+  | 'well'
   | 'wood'
   | 'stone'
   | 'erase';
@@ -29,7 +35,23 @@ export type TimeOfDay = 'morning' | 'day' | 'sunset' | 'night';
 
 export type CameraPreset = 'overview' | 'isometric' | 'close' | 'follow';
 
-export type AppViewMode = 'sandbox3d' | 'storm';
+export type AutonomyLevel = 'calm' | 'free' | 'lively';
+
+export type ResidentActivity =
+  | 'idle'
+  | 'walk'
+  | 'sprint'
+  | 'gather'
+  | 'build'
+  | 'sit'
+  | 'warm'
+  | 'dance'
+  | 'wave'
+  | 'fish'
+  | 'admire'
+  | 'chat';
+
+export type ResidentMood = '평온' | '호기심' | '신남' | '창작욕' | '여유';
 
 export interface TileData {
   item: MaterialKind;
@@ -41,29 +63,45 @@ export interface TileData {
 
 export interface ActorData {
   name: ResidentName;
+  /** Continuous coordinates in grid space (can step outside 0..size-1 onto the beach & pier!) */
   x: number;
   y: number;
   prevX: number;
   prevY: number;
-  facing: number; // radians around Y
+  facing: number;
   bag: {
     wood: number;
     stone: number;
   };
+  mood: ResidentMood;
+  activity: ResidentActivity;
+  activityUntil: number;
+  activityTarget?: string;
   lastSpeech?: {
     text: string;
+    to?: ResidentName | '모두';
     at: number;
   };
   lastAction?: string;
+  /** Timestamp when this resident is ready to decide their next spontaneous action */
+  nextDecisionAt: number;
 }
 
 export interface LogEntry {
   id: number;
   step: number;
-  round: number;
   agent: ResidentName | '자유 건축';
   description: string;
-  kind: 'walk' | 'take' | 'drop' | 'build' | 'dismantle' | 'say' | 'wait' | 'user';
+  kind:
+    | 'walk'
+    | 'take'
+    | 'drop'
+    | 'build'
+    | 'dismantle'
+    | 'say'
+    | 'social'
+    | 'emote'
+    | 'user';
 }
 
 export interface SignRecord {
@@ -72,24 +110,58 @@ export interface SignRecord {
   text: string;
 }
 
+export interface ConversationTurn {
+  speaker: ResidentName;
+  listener: ResidentName | '모두';
+  text: string;
+  emote?: ResidentActivity;
+}
+
+export interface ActiveConversation {
+  id: number;
+  topic: string;
+  participants: ResidentName[];
+  queue: ConversationTurn[];
+  nextTurnAt: number;
+  followUpBuild?: Exclude<StructureKind, ''>;
+}
+
+export interface ChatMessage {
+  id: number;
+  conversationId: number;
+  topic: string;
+  speaker: ResidentName;
+  listener: ResidentName | '모두';
+  text: string;
+  step: number;
+}
+
 export interface IslandWorldState {
   seed: number;
   size: number;
   step: number;
-  round: number;
   board: TileData[][];
   actors: ActorData[];
   logs: LogEntry[];
-  speechHistory: Array<{ agent: ResidentName; text: string; step: number }>;
+  speechHistory: ChatMessage[];
+  activeConversation?: ActiveConversation;
+  lastUserAction?: {
+    x: number;
+    y: number;
+    label: string;
+    at: number;
+  };
 }
 
 export interface ProjectedLabel {
   id: string;
-  kind: 'speech' | 'resident' | 'sign';
+  kind: 'speech' | 'resident';
   x: number;
   y: number;
   visible: boolean;
   title: string;
+  subtitle?: string;
+  recipient?: string;
   body?: string;
   accent?: string;
 }
@@ -99,32 +171,4 @@ export interface SelectedTarget {
   x: number;
   y: number;
   residentName?: ResidentName;
-}
-
-// Storm Island Mode types (faithful port of island.py)
-export type StormPolicy = 'smart' | 'hints' | 'random';
-
-export interface StormAgent {
-  name: ResidentName;
-  food: number;
-  wood: number;
-  missed: number;
-}
-
-export interface StormStepLog {
-  id: number;
-  turn: number;
-  text: string;
-  kind: 'action' | 'meal' | 'result';
-}
-
-export interface StormResult {
-  seed: number;
-  policy: StormPolicy;
-  survivors: ResidentName[];
-  shelter: number;
-  shelterGoal: number;
-  shares: number;
-  actions: number;
-  agents: StormAgent[];
 }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { MessageCircle, PartyPopper, RefreshCw } from 'lucide-react';
 import type {
-  AppViewMode,
+  AutonomyLevel,
   BuildTool,
   CameraPreset,
   IslandWorldState,
@@ -14,15 +14,18 @@ import {
   commandResidentSay,
   createInitialWorld,
   giftMaterialsToResident,
-  stepAutonomousWorld,
+  RESIDENT_NAMES,
+  startAiConversation,
+  stepResidentAutonomy,
+  tickFreeAutonomousWorld,
+  triggerGroupFestival,
   updateSignText,
 } from './sim/sandboxEngine';
 import { SandboxCanvas } from './components/SandboxCanvas';
 import { ControlDock } from './components/ControlDock';
-import { StormModeView } from './components/StormModeView';
 import { sandboxAudio } from './utils/audio';
 
-const STORAGE_KEY = 'little-island-3d-sandbox-v1';
+const STORAGE_KEY = 'little-island-3d-sandbox-v2';
 
 function loadSavedWorld(): IslandWorldState {
   try {
@@ -34,9 +37,24 @@ function loadSavedWorld(): IslandWorldState {
         typeof parsed.seed === 'number' &&
         Array.isArray(parsed.board) &&
         Array.isArray(parsed.actors) &&
-        (parsed.size === 5 || parsed.size === 7)
+        (parsed.size === 5 || parsed.size === 7) &&
+        parsed.actors.every(
+          (a) =>
+            typeof a.x === 'number' &&
+            typeof a.y === 'number' &&
+            typeof a.activity === 'string' &&
+            typeof a.mood === 'string',
+        )
       ) {
-        return parsed;
+        const now = Date.now();
+        return {
+          ...parsed,
+          activeConversation: undefined,
+          actors: parsed.actors.map((a, idx) => ({
+            ...a,
+            nextDecisionAt: now + 700 + idx * 650,
+          })),
+        };
       }
     }
   } catch {
@@ -46,10 +64,11 @@ function loadSavedWorld(): IslandWorldState {
 }
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<AppViewMode>('sandbox3d');
   const [world, setWorld] = useState<IslandWorldState>(() => loadSavedWorld());
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [speed, setSpeed] = useState<number>(1);
+  const [autonomy, setAutonomy] = useState<AutonomyLevel>('free');
+  const [creativeAi, setCreativeAi] = useState<boolean>(true);
   const [activeTool, setActiveTool] = useState<BuildTool>('inspect');
   const [customSignText, setCustomSignText] = useState<string>('평온한 작은 섬');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
@@ -71,19 +90,24 @@ export default function App() {
     }
   }, [world]);
 
-  // Autonomous resident simulation interval
+  // Smooth asynchronous autonomous simulation & multi-turn conversation tick
   useEffect(() => {
-    if (viewMode !== 'sandbox3d' || !isPlaying) return;
-    const intervalMs = Math.round(1700 / speed);
+    if (!isPlaying) return;
     const id = window.setInterval(() => {
       setWorld((prev) => {
-        const { next, sound } = stepAutonomousWorld(prev);
-        sandboxAudio.play(sound);
-        return next;
+        const { next, changed, sound } = tickFreeAutonomousWorld(prev, {
+          autonomy,
+          creativeAi,
+          speed,
+        });
+        if (changed && sound !== 'none') {
+          sandboxAudio.play(sound);
+        }
+        return changed ? next : prev;
       });
-    }, intervalMs);
+    }, 280);
     return () => window.clearInterval(id);
-  }, [viewMode, isPlaying, speed]);
+  }, [isPlaying, autonomy, creativeAi, speed]);
 
   // Keyboard shortcuts (H: toggle HUD, Space: play/pause, Escape: inspect mode)
   useEffect(() => {
@@ -94,7 +118,7 @@ export default function App() {
       }
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((c) => !c);
-      } else if (e.key === ' ' && viewMode === 'sandbox3d') {
+      } else if (e.key === ' ') {
         e.preventDefault();
         setIsPlaying((p) => !p);
       } else if (e.key === 'Escape') {
@@ -104,14 +128,42 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode]);
+  }, []);
 
   const handleStepOnce = useCallback(() => {
     setWorld((prev) => {
-      const { next, sound } = stepAutonomousWorld(prev);
+      if (prev.activeConversation) {
+        const { next, sound } = tickFreeAutonomousWorld(prev, {
+          autonomy,
+          creativeAi,
+          speed,
+          now: prev.activeConversation.nextTurnAt + 10,
+        });
+        sandboxAudio.play(sound);
+        return next;
+      }
+      const nextResident = RESIDENT_NAMES[prev.step % RESIDENT_NAMES.length];
+      const { next, sound } = stepResidentAutonomy(prev, nextResident, {
+        autonomy,
+        creativeAi,
+        speed,
+      });
       sandboxAudio.play(sound);
       return next;
     });
+  }, [autonomy, creativeAi, speed]);
+
+  const handleStartConversation = useCallback(
+    (topic?: string) => {
+      setWorld((prev) => startAiConversation(prev, topic, { speed }));
+      sandboxAudio.play('say');
+    },
+    [speed],
+  );
+
+  const handleTriggerFestival = useCallback(() => {
+    setWorld((prev) => triggerGroupFestival(prev));
+    sandboxAudio.play('say');
   }, []);
 
   const handleNewIsland = useCallback((seed: number, size: number) => {
@@ -197,29 +249,23 @@ export default function App() {
           작은 섬 3D
         </span>
 
-        {/* Zone 2: Concise single-line navigation links */}
-        <nav className="pointer-events-auto flex items-center gap-6 rounded-xl bg-[#121a18]/90 border border-white/10 px-4 py-1.5 text-xs sm:text-sm font-medium">
+        {/* Zone 2: Concise single-line live world triggers */}
+        <nav className="pointer-events-auto flex items-center gap-5 rounded-xl bg-[#121a18]/92 border border-white/10 px-4 py-1.5 text-xs sm:text-sm font-medium">
           <button
             type="button"
-            onClick={() => setViewMode('sandbox3d')}
-            className={`transition-colors whitespace-nowrap shrink-0 ${
-              viewMode === 'sandbox3d'
-                ? 'text-white underline decoration-[#63e2b7] decoration-2 underline-offset-4'
-                : 'text-[#a2b6ac] hover:text-white'
-            }`}
+            onClick={() => handleStartConversation()}
+            className="inline-flex items-center gap-1.5 text-[#d7e8e0] hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
-            3D 자유 모드
+            <MessageCircle className="w-3.5 h-3.5 text-[#6be0b6]" />
+            <span>AI 대화 시작</span>
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('storm')}
-            className={`transition-colors whitespace-nowrap shrink-0 ${
-              viewMode === 'storm'
-                ? 'text-white underline decoration-[#76ccb5] decoration-2 underline-offset-4'
-                : 'text-[#a2b6ac] hover:text-white'
-            }`}
+            onClick={handleTriggerFestival}
+            className="inline-flex items-center gap-1.5 text-[#d7e8e0] hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
-            폭풍 전의 섬
+            <PartyPopper className="w-3.5 h-3.5 text-[#f4c977]" />
+            <span>즉흥 축제</span>
           </button>
         </nav>
 
@@ -236,57 +282,57 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area: 100% Unobstructed 3D Sandbox OR Storm Island */}
-      {viewMode === 'sandbox3d' ? (
-        <main className="w-full h-full">
-          <SandboxCanvas
-            world={world}
-            timeOfDay={timeOfDay}
-            cameraPreset={cameraPreset}
-            followResident={followResident}
-            cameraTrigger={cameraTrigger}
-            selectedTarget={selectedTarget}
-            showLabels={showLabels}
-            onTileClick={handleTileClick}
-            onResidentClick={handleResidentClick}
-            onTileHover={setHoveredTile}
-          />
-          <ControlDock
-            world={world}
-            isPlaying={isPlaying}
-            speed={speed}
-            activeTool={activeTool}
-            customSignText={customSignText}
-            timeOfDay={timeOfDay}
-            cameraPreset={cameraPreset}
-            followResident={followResident}
-            audioEnabled={audioEnabled}
-            showLabels={showLabels}
-            collapsed={dockCollapsed}
-            hoveredTile={hoveredTile}
-            selectedTarget={selectedTarget}
-            onTogglePlay={() => setIsPlaying((p) => !p)}
-            onStepOnce={handleStepOnce}
-            onChangeSpeed={setSpeed}
-            onNewIsland={handleNewIsland}
-            onSelectTool={setActiveTool}
-            onChangeCustomSignText={setCustomSignText}
-            onChangeTimeOfDay={setTimeOfDay}
-            onSelectCamera={handleSelectCamera}
-            onToggleAudio={handleToggleAudio}
-            onToggleLabels={() => setShowLabels((v) => !v)}
-            onToggleCollapsed={() => setDockCollapsed((c) => !c)}
-            onUpdateSign={handleUpdateSign}
-            onResidentSay={handleResidentSay}
-            onGiftResident={handleGiftResident}
-            onClearSelection={() => setSelectedTarget(null)}
-          />
-        </main>
-      ) : (
-        <main className="w-full h-full">
-          <StormModeView />
-        </main>
-      )}
+      {/* Main Content Area: 100% Unobstructed Three.js 3D Island Sandbox */}
+      <main className="w-full h-full">
+        <SandboxCanvas
+          world={world}
+          timeOfDay={timeOfDay}
+          cameraPreset={cameraPreset}
+          followResident={followResident}
+          cameraTrigger={cameraTrigger}
+          selectedTarget={selectedTarget}
+          showLabels={showLabels}
+          onTileClick={handleTileClick}
+          onResidentClick={handleResidentClick}
+          onTileHover={setHoveredTile}
+        />
+        <ControlDock
+          world={world}
+          isPlaying={isPlaying}
+          speed={speed}
+          autonomy={autonomy}
+          creativeAi={creativeAi}
+          activeTool={activeTool}
+          customSignText={customSignText}
+          timeOfDay={timeOfDay}
+          cameraPreset={cameraPreset}
+          followResident={followResident}
+          audioEnabled={audioEnabled}
+          showLabels={showLabels}
+          collapsed={dockCollapsed}
+          hoveredTile={hoveredTile}
+          selectedTarget={selectedTarget}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onStepOnce={handleStepOnce}
+          onChangeSpeed={setSpeed}
+          onChangeAutonomy={setAutonomy}
+          onToggleCreativeAi={() => setCreativeAi((c) => !c)}
+          onTriggerFestival={handleTriggerFestival}
+          onStartConversation={handleStartConversation}
+          onNewIsland={handleNewIsland}
+          onSelectTool={setActiveTool}
+          onChangeCustomSignText={setCustomSignText}
+          onChangeTimeOfDay={setTimeOfDay}
+          onSelectCamera={handleSelectCamera}
+          onToggleAudio={handleToggleAudio}
+          onToggleLabels={() => setShowLabels((v) => !v)}
+          onToggleCollapsed={() => setDockCollapsed((c) => !c)}
+          onUpdateSign={handleUpdateSign}
+          onResidentSay={handleResidentSay}
+          onGiftResident={handleGiftResident}
+          onClearSelection={() => setSelectedTarget(null)}
+        />
+      </main>
     </div>
   );
 }

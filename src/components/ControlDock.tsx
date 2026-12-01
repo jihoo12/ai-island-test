@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -28,8 +28,15 @@ import {
   Camera,
   Send,
   Gift,
+  MessageCircle,
+  Flower2,
+  Mountain,
+  Droplets,
+  PartyPopper,
+  Wand2,
 } from 'lucide-react';
 import type {
+  AutonomyLevel,
   BuildTool,
   CameraPreset,
   IslandWorldState,
@@ -38,18 +45,21 @@ import type {
   TimeOfDay,
 } from '../types/sandbox';
 import {
+  ACTIVITY_LABELS,
   getPostedSigns,
   MATERIAL_LABELS,
   RESIDENT_META,
   STRUCTURE_LABELS,
 } from '../sim/sandboxEngine';
 
-type DockTab = 'observe' | 'build' | 'world' | 'log';
+type DockTab = 'observe' | 'chat' | 'build' | 'world' | 'log';
 
 interface ControlDockProps {
   world: IslandWorldState;
   isPlaying: boolean;
   speed: number;
+  autonomy: AutonomyLevel;
+  creativeAi: boolean;
   activeTool: BuildTool;
   customSignText: string;
   timeOfDay: TimeOfDay;
@@ -63,6 +73,10 @@ interface ControlDockProps {
   onTogglePlay: () => void;
   onStepOnce: () => void;
   onChangeSpeed: (speed: number) => void;
+  onChangeAutonomy: (level: AutonomyLevel) => void;
+  onToggleCreativeAi: () => void;
+  onTriggerFestival: () => void;
+  onStartConversation: (topic?: string) => void;
   onNewIsland: (seed: number, size: number) => void;
   onSelectTool: (tool: BuildTool) => void;
   onChangeCustomSignText: (text: string) => void;
@@ -90,6 +104,9 @@ const BUILD_TOOLS: Array<{
   { id: 'lantern', label: '랜턴', icon: Lamp },
   { id: 'tree', label: '소나무', icon: Trees },
   { id: 'shelter', label: '쉼터', icon: Home },
+  { id: 'flowerbed', label: '꽃밭', icon: Flower2 },
+  { id: 'cairn', label: '돌탑', icon: Mountain },
+  { id: 'well', label: '우물', icon: Droplets },
   { id: 'wood', label: '나무', icon: Box },
   { id: 'stone', label: '돌', icon: Sparkles },
   { id: 'erase', label: '철거', icon: Eraser },
@@ -106,10 +123,20 @@ const TIME_OPTIONS: Array<{
   { id: 'night', label: '밤', icon: Moon },
 ];
 
+const AUTONOMY_OPTIONS: Array<{ id: AutonomyLevel; label: string }> = [
+  { id: 'calm', label: '차분' },
+  { id: 'free', label: '자유' },
+  { id: 'lively', label: '활발' },
+];
+
+const QUICK_TOPICS = ['새 건축 아이디어', '바다와 낚시', '오늘 기분'];
+
 export const ControlDock: React.FC<ControlDockProps> = ({
   world,
   isPlaying,
   speed,
+  autonomy,
+  creativeAi,
   activeTool,
   customSignText,
   timeOfDay,
@@ -123,6 +150,10 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onTogglePlay,
   onStepOnce,
   onChangeSpeed,
+  onChangeAutonomy,
+  onToggleCreativeAi,
+  onTriggerFestival,
+  onStartConversation,
   onNewIsland,
   onSelectTool,
   onChangeCustomSignText,
@@ -140,10 +171,18 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   const [seedDraft, setSeedDraft] = useState<string>(String(world.seed));
   const [sayDraft, setSayDraft] = useState<string>('');
   const [signEditDraft, setSignEditDraft] = useState<string>('');
+  const [topicDraft, setTopicDraft] = useState<string>('');
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const signs = getPostedSigns(world);
 
-  // Sync inspected tile / resident details
+  // Auto-scroll live AI conversation feed to the latest message when open
+  useEffect(() => {
+    if (tab === 'chat' && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [tab, world.speechHistory.length]);
+
   const selectedTile =
     selectedTarget && selectedTarget.kind === 'tile'
       ? world.board[selectedTarget.y]?.[selectedTarget.x]
@@ -161,13 +200,18 @@ export const ControlDock: React.FC<ControlDockProps> = ({
     onNewIsland(parsed, world.size);
   };
 
+  const handleTopicSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = topicDraft.trim();
+    onStartConversation(cleaned || undefined);
+    setTopicDraft('');
+  };
+
   return (
-    <div
-      className="fixed left-1/2 bottom-5 z-20 w-[min(940px,94vw)] -translate-x-1/2 flex flex-col items-center pointer-events-none"
-    >
+    <div className="fixed left-1/2 bottom-5 z-20 w-[min(980px,95vw)] -translate-x-1/2 flex flex-col items-center pointer-events-none">
       {/* Contextual inline inspector strip above dock (only when user inspects a tile or resident) */}
       {!collapsed && selectedTarget && (
-        <div className="pointer-events-auto mb-2 w-full max-w-[680px] rounded-xl bg-[#131c1a]/95 border border-white/12 px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[#e5efe9]">
+        <div className="pointer-events-auto mb-2 w-full max-w-[740px] rounded-xl bg-[#131c1a]/95 border border-white/12 px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[#e5efe9]">
           {selectedResident ? (
             <>
               <div className="flex items-center gap-3 min-w-0">
@@ -176,14 +220,16 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   style={{ backgroundColor: RESIDENT_META[selectedResident.name].color }}
                 />
                 <div className="min-w-0">
-                  <div className="font-semibold text-[#f3f8f5] flex items-center gap-2">
+                  <div className="font-semibold text-[#f3f8f5] flex flex-wrap items-center gap-1.5">
                     <span>{selectedResident.name}</span>
                     <span className="text-[#8ea398] font-normal">·</span>
-                    <span className="font-mono-num text-[#9eb5aa]">
-                      ({selectedResident.x}, {selectedResident.y})
+                    <span className="text-[#8adab9] font-normal">
+                      {ACTIVITY_LABELS[selectedResident.activity]}
                     </span>
                     <span className="text-[#8ea398] font-normal">·</span>
-                    <span className="font-mono-num text-[#c7d8cf]">
+                    <span className="text-[#b8cdc2] font-normal">기분 {selectedResident.mood}</span>
+                    <span className="text-[#8ea398] font-normal">·</span>
+                    <span className="font-mono-num text-[#c7d8cf] font-normal">
                       나무 {selectedResident.bag.wood} / 돌 {selectedResident.bag.stone}
                     </span>
                   </div>
@@ -324,7 +370,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
       {/* Main Unified Collapsible Bottom Dock (NO backdrop-filter over WebGL) */}
       <div
-        className={`pointer-events-auto w-full rounded-2xl bg-[#121a18]/94 border border-white/12 shadow-2xl transition-all duration-200 origin-bottom ${
+        className={`pointer-events-auto w-full rounded-2xl bg-[#121a18]/95 border border-white/12 shadow-2xl transition-all duration-200 origin-bottom ${
           collapsed
             ? 'translate-y-[120%] opacity-0 pointer-events-none h-0 overflow-hidden border-0'
             : 'translate-y-0 opacity-100'
@@ -332,10 +378,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       >
         {/* Top Row: Segmented Tabs + Clean Unboxed Metadata */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-2.5 pb-2 border-b border-white/8">
-          <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+          <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6 overflow-x-auto">
             {(
               [
                 { id: 'observe', label: '자율 관찰', icon: Eye },
+                { id: 'chat', label: `AI 대화 (${world.speechHistory.length})`, icon: MessageCircle },
                 { id: 'build', label: '자유 건축', icon: Hammer },
                 { id: 'world', label: '환경 · 시점', icon: Camera },
                 { id: 'log', label: `기록 (${world.logs.length})`, icon: ScrollText },
@@ -363,8 +410,14 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
           {/* Unboxed quiet metadata with typographic separators */}
           <div className="flex items-center gap-2 text-xs text-[#9eb3a8] px-1">
-            <span className="font-mono-num">라운드 {world.round}</span>
-            <span aria-hidden="true">·</span>
+            {world.activeConversation && (
+              <>
+                <span className="text-[#7be3ba] font-medium truncate max-w-[180px]">
+                  대화 중 · {world.activeConversation.topic}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span className="font-mono-num">행동 {world.step}회</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-num">
@@ -376,98 +429,218 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         {/* Active Tab Content */}
         <div className="px-4 py-3">
           {tab === 'observe' && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Playback controls */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onTogglePlay}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    isPlaying
-                      ? 'bg-[#b46537] hover:bg-[#c57242] text-white'
-                      : 'bg-[#2a735a] hover:bg-[#338a6c] text-white'
-                  }`}
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{isPlaying ? '일시 정지' : '관찰 시작'}</span>
-                </button>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                {/* Playback & speed */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onTogglePlay}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      isPlaying
+                        ? 'bg-[#b46537] hover:bg-[#c57242] text-white'
+                        : 'bg-[#2a735a] hover:bg-[#338a6c] text-white'
+                    }`}
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{isPlaying ? '일시 정지' : '관찰 시작'}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={onStepOnce}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
-                  title="다음 주민 행동 1회 진행"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                  <span>1단계</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={onStepOnce}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
+                    title="지금 바로 주민 행동 진행"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    <span>1단계</span>
+                  </button>
 
-                <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
-                  {[1, 2, 4].map((s) => (
+                  <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                    {[1, 2, 4].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => onChangeSpeed(s)}
+                        className={`font-mono-num rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          speed === s
+                            ? 'bg-[#22342e] text-white'
+                            : 'text-[#8ba196] hover:text-white'
+                        }`}
+                      >
+                        {s}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Autonomy level + Creative AI + Festival */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                    {AUTONOMY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeAutonomy(opt.id)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          autonomy === opt.id
+                            ? 'bg-[#285c4b] text-white'
+                            : 'text-[#8ba196] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onToggleCreativeAi}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      creativeAi
+                        ? 'bg-[#1d352d] border-[#53b88d]/60 text-[#e6f6ee]'
+                        : 'bg-[#172220] border-white/10 text-[#9bb0a5]'
+                    }`}
+                    title="켜면 주민들이 재료 제약 없이 자유롭게 섬을 꾸밉니다"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>무한 창작 AI {creativeAi ? '켬' : '끔'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onTriggerFestival}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#243731] hover:bg-[#2f4941] border border-white/10 px-3 py-1.5 text-xs font-medium text-[#e7f5ee] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <PartyPopper className="w-3.5 h-3.5 text-[#f4c977]" />
+                    <span>즉흥 축제</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Resident live status & follow row + Seed form */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-white/6">
+                <div className="flex flex-wrap items-center gap-2">
+                  {world.actors.map((actor) => {
+                    const meta = RESIDENT_META[actor.name];
+                    const isFollowing = cameraPreset === 'follow' && followResident === actor.name;
+                    return (
+                      <button
+                        key={actor.name}
+                        type="button"
+                        onClick={() => onSelectCamera('follow', actor.name)}
+                        className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs border transition-colors whitespace-nowrap shrink-0 ${
+                          isFollowing
+                            ? 'bg-[#1f342d] border-[#53b88d] text-white'
+                            : 'bg-[#172220] hover:bg-[#1e2d29] border-white/8 text-[#d7e5dd]'
+                        }`}
+                        title={`${actor.name} 카메라 추적`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <span className="font-semibold">{actor.name}</span>
+                        <span className="text-[#88a196]">·</span>
+                        <span className="text-[#a8c4b6]">{ACTIVITY_LABELS[actor.activity]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={handleSeedSubmit} className="flex items-center gap-1.5">
+                  <label className="text-[11px] text-[#8ea398] whitespace-nowrap">시드</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2147483647}
+                    value={seedDraft}
+                    onChange={(e) => setSeedDraft(e.target.value)}
+                    className="font-mono-num w-20 rounded-lg bg-[#0b1110] border border-white/12 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#53b88d]"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[#1c2926] hover:bg-[#263834] border border-white/10 px-2.5 py-1.5 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    적용
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {tab === 'chat' && (
+            <div className="space-y-2.5">
+              {/* Live multi-turn AI-to-AI conversation feed */}
+              <div
+                ref={chatScrollRef}
+                className="max-h-36 overflow-y-auto thin-scroll pr-1 space-y-1.5"
+              >
+                {world.speechHistory.length === 0 ? (
+                  <p className="text-xs text-[#8ea398] py-3 text-center">
+                    아직 나눈 대화가 없어요. 아래에서 주제를 던져주거나 &quot;새 대화 시작&quot;을 눌러보세요!
+                  </p>
+                ) : (
+                  world.speechHistory.slice(-24).map((msg, idx, arr) => {
+                    const prev = idx > 0 ? arr[idx - 1] : null;
+                    const showTopicHeader = !prev || prev.conversationId !== msg.conversationId;
+                    const speakerMeta = RESIDENT_META[msg.speaker];
+                    return (
+                      <div key={msg.id} className="space-y-1">
+                        {showTopicHeader && (
+                          <div className="flex items-center gap-2 pt-1 text-[11px] text-[#87a295]">
+                            <span className="font-medium text-[#79d8b3]">{msg.topic}</span>
+                            <span className="h-px flex-1 bg-white/8" />
+                          </div>
+                        )}
+                        <div className="flex items-baseline gap-2 text-xs leading-relaxed">
+                          <span
+                            className="inline-block w-2 h-2 rounded-xs shrink-0 translate-y-[-1px]"
+                            style={{ backgroundColor: speakerMeta.color }}
+                          />
+                          <span className="font-semibold text-[#edf5f0] shrink-0">{msg.speaker}</span>
+                          <span className="text-[11px] text-[#7f978c] shrink-0">→ {msg.listener}</span>
+                          <span className="text-[#d3e2da] break-keep">{msg.text}</span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Conversation starter + custom topic prompt */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/8">
+                <form onSubmit={handleTopicSubmit} className="flex items-center gap-1.5 flex-1 min-w-[260px]">
+                  <input
+                    type="text"
+                    value={topicDraft}
+                    onChange={(e) => setTopicDraft(e.target.value)}
+                    maxLength={48}
+                    placeholder="AI 주민들에게 던질 대화 주제 입력 (예: 밤바다 캠핑)..."
+                    className="flex-1 rounded-xl bg-[#0b1110] border border-white/14 px-3 py-1.5 text-xs text-white placeholder:text-[#6f857a] focus:outline-none focus:border-[#53b88d]"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2a735a] hover:bg-[#338a6c] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{topicDraft.trim() ? '주제로 대화' : '새 대화 시작'}</span>
+                  </button>
+                </form>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {QUICK_TOPICS.map((topic) => (
                     <button
-                      key={s}
+                      key={topic}
                       type="button"
-                      onClick={() => onChangeSpeed(s)}
-                      className={`font-mono-num rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        speed === s
-                          ? 'bg-[#22342e] text-white'
-                          : 'text-[#8ba196] hover:text-white'
-                      }`}
+                      onClick={() => onStartConversation(topic)}
+                      className="rounded-lg bg-[#182421] hover:bg-[#22342f] border border-white/10 px-2.5 py-1 text-[11px] font-medium text-[#cde0d6] transition-colors whitespace-nowrap shrink-0"
                     >
-                      {s}×
+                      {topic}
                     </button>
                   ))}
                 </div>
               </div>
-
-              {/* Resident quick follow & bag status */}
-              <div className="flex flex-wrap items-center gap-2">
-                {world.actors.map((actor) => {
-                  const meta = RESIDENT_META[actor.name];
-                  const isFollowing = cameraPreset === 'follow' && followResident === actor.name;
-                  return (
-                    <button
-                      key={actor.name}
-                      type="button"
-                      onClick={() => onSelectCamera('follow', actor.name)}
-                      className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs border transition-colors whitespace-nowrap shrink-0 ${
-                        isFollowing
-                          ? 'bg-[#1f342d] border-[#53b88d] text-white'
-                          : 'bg-[#172220] hover:bg-[#1e2d29] border-white/8 text-[#d7e5dd]'
-                      }`}
-                      title={`${actor.name} 카메라 추적`}
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ backgroundColor: meta.color }}
-                      />
-                      <span className="font-semibold">{actor.name}</span>
-                      <span className="font-mono-num text-[#9eb5aa]">
-                        나무 {actor.bag.wood} · 돌 {actor.bag.stone}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Seed form */}
-              <form onSubmit={handleSeedSubmit} className="flex items-center gap-1.5">
-                <label className="text-[11px] text-[#8ea398] whitespace-nowrap">시드</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={2147483647}
-                  value={seedDraft}
-                  onChange={(e) => setSeedDraft(e.target.value)}
-                  className="font-mono-num w-20 rounded-lg bg-[#0b1110] border border-white/12 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#53b88d]"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#1c2926] hover:bg-[#263834] border border-white/10 px-2.5 py-1.5 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
-                >
-                  적용
-                </button>
-              </form>
             </div>
           )}
 
@@ -482,7 +655,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                       key={tool.id}
                       type="button"
                       onClick={() => onSelectTool(tool.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                         active
                           ? tool.id === 'erase'
                             ? 'bg-[#7d3535] border-[#d46b6b] text-white'
@@ -516,7 +689,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                       ? '섬의 타일이나 주민을 클릭해 상태를 확인하고 대화할 수 있어요.'
                       : activeTool === 'erase'
                         ? '비우고 싶은 3D 타일을 클릭하면 구조물이나 재료가 바로 철거돼요.'
-                        : '원하는 3D 타일을 클릭해 제한 없이 자유롭게 배치해 보세요.'}
+                        : '원하는 3D 타일을 클릭해 자유롭게 배치해 보세요. 주민들이 달려와 반응할 거예요!'}
                   </span>
                 )}
               </div>
@@ -630,7 +803,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 max-h-40">
               <div className="md:col-span-2 overflow-y-auto thin-scroll pr-2 space-y-1 max-h-36">
                 {world.logs
-                  .slice(-24)
+                  .slice(-28)
                   .reverse()
                   .map((entry) => (
                     <div

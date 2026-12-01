@@ -107,18 +107,28 @@ export const SandboxCanvas: React.FC<SandboxCanvasProps> = ({
                 className="absolute left-0 top-0 transition-opacity duration-150"
               >
                 {label.kind === 'speech' && label.body ? (
-                  <div className="max-w-[230px] rounded-xl bg-[#faf8ef] text-[#1c2621] px-3 py-1.5 shadow-lg border border-[#2c3b34]/20">
-                    <div
-                      className="text-[11px] font-semibold tracking-tight mb-0.5"
-                      style={{ color: label.accent || '#214c3d' }}
-                    >
-                      {label.title}
+                  <div className="max-w-[248px] rounded-xl bg-[#faf8ef] text-[#1c2621] px-3 py-1.5 shadow-lg border border-[#2c3b34]/20">
+                    <div className="flex items-center gap-1 text-[11px] font-semibold tracking-tight mb-0.5">
+                      <span style={{ color: label.accent || '#214c3d' }}>{label.title}</span>
+                      {label.recipient && (
+                        <span className="text-[#5d7067] font-medium">→ {label.recipient}</span>
+                      )}
                     </div>
                     <p className="text-xs leading-snug font-medium break-keep">{label.body}</p>
                   </div>
                 ) : (
-                  <div className="rounded-md bg-[#121a18]/88 text-[#e8f0ec] px-2 py-0.5 border border-white/12 shadow-sm">
+                  <div className="rounded-md bg-[#121a18]/90 text-[#e8f0ec] px-2.5 py-0.5 border border-white/12 shadow-sm flex items-center gap-1.5 whitespace-nowrap">
+                    <span
+                      className="inline-block w-1.5 h-1.5 rounded-xs shrink-0"
+                      style={{ backgroundColor: label.accent || '#63e2b7' }}
+                    />
                     <span className="text-[11px] font-semibold tracking-tight">{label.title}</span>
+                    {label.subtitle && (
+                      <>
+                        <span className="text-[10px] text-[#7f968b]">·</span>
+                        <span className="text-[10px] text-[#a9bfb4] font-normal">{label.subtitle}</span>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
