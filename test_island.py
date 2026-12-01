@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from island import Action, Island, NAMES, SHELTER_GOAL, play
+from island import Action, Island, NAMES, SHELTER_GOAL, parse_choice, play
 
 
 class IslandTest(unittest.TestCase):
@@ -53,6 +53,23 @@ class IslandTest(unittest.TestCase):
 
         self.assertIsNone(play(1, "model", stop, lambda _: None, lambda: bool(calls)))
         self.assertEqual(len(calls), 1)
+
+    def test_numbered_menu_echoes_from_real_transcript(self):
+        choices = [
+            Action("food", "Forage (+2 food)"),
+            Action("wood", "Gather (+2 wood)"),
+            Action("build", "Build shelter (-2 wood, +2 shelter)"),
+            Action("share", "Give 1 food to Sora", "Sora"),
+        ]
+        for raw, expected in [
+            ("2", 1), ("2.", 1), ("2. Gather (+2 wood)", 1),
+            ("3. Build shelter (-2 wood,", 2), ("4. Give 1 food to S", 3),
+            ("2) Gather (gain two", 1), ("5. Build shelter", None),
+            ("-2", None), ("+2", None), ("2.5", None), ("2. 5", None),
+            ("2. Build shelter", None), ("2. Gather\n3. Build", None),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_choice(raw, choices), expected)
 
     def test_cli_random_reproducible_and_offline(self):
         cmd = [sys.executable, str(Path(__file__).with_name("swarm_test.py")), "--island",

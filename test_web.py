@@ -44,7 +44,7 @@ class WebUITest(unittest.TestCase):
                 cls.requests.append((self.path, payload))
                 system, user = (message["content"] for message in payload["messages"])
                 if "You are an islander" in system:
-                    answer = "1"
+                    answer = next(line for line in user.splitlines() if line.startswith("1. "))[:12]
                 elif "You are voting" in system:
                     ballot = json.loads(user)["answers"]
                     answer = f"VOTE: {ballot[0]['id']}\n첫 번째 답이 더 정확해 보여요."

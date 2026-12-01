@@ -9,7 +9,7 @@ NAMES = ("Nori", "Mugi", "Sora")
 SYSTEM = (
     "You are an islander in a turn-based game. Choose exactly one action from the menu "
     "to survive the storm, ideally with the whole group. Resource counters are authoritative. "
-    "Reply with only the integer for your chosen action."
+    "Reply with only the menu number, not a resource amount."
 )
 
 
@@ -83,29 +83,46 @@ class Island:
         return hungry
 
 
+def prompt_label(action):
+    return {
+        "food": "Forage (gain two food)",
+        "wood": "Gather (gain two wood)",
+        "build": "Build shelter (spend two wood; add two shelter)",
+    }.get(action.kind, action.label)
+
+
 def observation(world, name, choices):
     state = world.snapshot()
     stats = "; ".join(
         f"{a['name']}: food={a['food']}, wood={a['wood']}, missed meals={a['missed']}"
         for a in state["agents"]
     )
-    menu = "\n".join(f"{i}. {action.label}" for i, action in enumerate(choices, 1))
+    menu = "\n".join(f"{i}. {prompt_label(action)}" for i, action in enumerate(choices, 1))
     return (
         f"You are {name}. Turn {world.turn}/{TURNS}. "
         f"The storm hits after turn {TURNS}.\n"
         f"Shelter: {world.shelter}/{SHELTER_GOAL} (shared). "
         "Everyone needs a completed shelter and at most 1 missed meal to survive. "
         "Each eats 1 food after turns 2, 4, 6, 8, 10.\n"
-        f"{stats}\nChoose one action:\n{menu}"
+        f"{stats}\nChoose one action:\n{menu}\nAction number only:"
     )
 
 
-def parse_choice(raw, length):
-    raw = raw.strip()
-    if not re.fullmatch(r"[1-5]", raw):
+def parse_choice(raw, choices):
+    """Read a bare number or a copied, possibly truncated numbered menu line."""
+    match = re.fullmatch(r"([1-5])(?:[.)](?:[ \t]+([^\r\n]+))?)?", raw.strip())
+    if not match:
         return None
-    index = int(raw) - 1
-    return index if index < length else None
+    index = int(match[1]) - 1
+    if index >= len(choices):
+        return None
+    if match[2]:
+        copied = match[2].strip().casefold()
+        action = choices[index]
+        if not any(label.casefold().startswith(copied)
+                   for label in (action.label, prompt_label(action))):
+            return None
+    return index
 
 
 def play(seed, policy, choose, emit, cancelled=lambda: False):
@@ -133,7 +150,7 @@ def play(seed, policy, choose, emit, cancelled=lambda: False):
                 raw = str(index + 1)
             else:
                 raw = choose(name, observation(world, name, choices))
-                index = parse_choice(raw, len(choices))
+                index = parse_choice(raw, choices)
             if cancelled():
                 return None
             if index is None:
