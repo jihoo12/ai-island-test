@@ -43,7 +43,11 @@ class WebUITest(unittest.TestCase):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 cls.requests.append((self.path, payload))
                 system, user = (message["content"] for message in payload["messages"])
-                if "You are an islander" in system:
+                if "You live on a small island" in system:
+                    menu = user.split("Choose one:\n", 1)[1].splitlines()
+                    choice = next((line for line in menu if "Build sign" in line), menu[-1])
+                    answer = json.dumps({"choice": int(choice.split(".", 1)[0]), "text": "작은 섬"})
+                elif "You are an islander" in system:
                     options = [line for line in user.splitlines() if re.match(r"^[1-5]\. ", line)]
                     schema = payload["format"]
                     assert schema["properties"]["choice"]["enum"] == list(range(1, len(options) + 1))
@@ -261,6 +265,38 @@ class WebUITest(unittest.TestCase):
                 with self.assertRaises(HTTPError) as caught:
                     self.post_island(policy, seed, hints)
                 self.assertEqual(caught.exception.code, 400)
+
+    def post_sandbox(self, payload):
+        request = Request(
+            self.url + "/api/sandbox",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=20) as response:
+            return parse_sse(response.read().decode())
+
+    def test_sandbox_keeps_structures_across_observations(self):
+        with self.get("/sandbox") as response:
+            self.assertIn("작은 섬, 자유 모드", response.read().decode())
+        before = len(self.requests)
+        first = self.post_sandbox({"seed": 42})
+        self.assertEqual(first[0]["type"], "sandbox_session")
+        self.assertEqual(first[-1]["type"], "sandbox_complete")
+        self.assertEqual(first[-1]["step"], 12)
+        self.assertEqual(len(first[-1]["board"]), 5)
+        self.assertTrue(any(cell["text"] == "작은 섬"
+                            for row in first[-1]["board"] for cell in row))
+        second = self.post_sandbox({"world": first[0]["world"]})
+        self.assertEqual(second[1]["board"], first[-1]["board"])
+        self.assertEqual(second[-1]["step"], 24)
+        choices = self.requests[before:]
+        self.assertEqual(len(choices), 24)
+        self.assertTrue(all("choice" in data["format"]["properties"]
+                            and "text" in data["format"]["properties"] for _, data in choices))
+        self.assertIn("작은 섬", choices[-1][1]["messages"][1]["content"])
+        with self.assertRaises(HTTPError) as caught:
+            self.post_sandbox({"world": "unknown"})
+        self.assertEqual(caught.exception.code, 404)
 
     def test_empty_question_is_rejected(self):
         request = Request(

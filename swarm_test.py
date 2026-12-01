@@ -453,6 +453,24 @@ def play_island(args, policy, seed, emit, cancelled=lambda: False, *, hints=Fals
     return play(seed, policy, choose, emit, cancelled, hints=hints)
 
 
+def play_sandbox(args, world, emit, cancelled):
+    from sandbox import SYSTEM as SANDBOX_SYSTEM, choice_schema, run as run_sandbox
+
+    def choose(name, prompt, count):
+        def delta(kind, text):
+            if kind == "thinking":
+                emit({"type": "sandbox_thinking", "agent": name, "text": text})
+
+        return chat(
+            args.host.rstrip("/") + "/api/chat", args.model, prompt, args.timeout,
+            emit=delta if args.think else None, think=args.think,
+            system=SANDBOX_SYSTEM, limit=512 if args.think else 96, temperature=0.4,
+            format_schema=choice_schema(count),
+        )["output"]
+
+    run_sandbox(world, choose, emit, cancelled)
+
+
 def island_terminal(event):
     kind = event["type"]
     if kind == "island_state" and event["phase"] == "start":
@@ -523,7 +541,7 @@ def main():
     try:
         if args.web:
             from webui import serve
-            serve(args, ask_swarm, answerer_temperatures, play_island)
+            serve(args, ask_swarm, answerer_temperatures, play_island, play_sandbox)
             return 0
         if args.island is not None:
             report = play_island(

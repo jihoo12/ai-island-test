@@ -4,8 +4,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import queue
+from secrets import token_urlsafe
 import sys
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from urllib.parse import urlparse
 
 MAX_QUESTION = 4000
@@ -302,7 +303,7 @@ HTML = """<!doctype html>
     <div class="brand">
       <span class="mark" aria-hidden="true">◍</span>
       <h1>Ollama Swarm</h1>
-      <a href="/island">폭풍 전의 섬 →</a>
+      <a href="/island">폭풍 전의 섬 →</a> · <a href="/sandbox">자유 모드 →</a>
       <span class="sub">여러 에이전트의 답변을 실시간으로 지켜보세요</span>
     </div>
     <div class="facts">
@@ -806,8 +807,12 @@ HTML = """<!doctype html>
 """
 
 
-def serve(args, ask_swarm, answerer_temperatures, play_island):
-    """Serve the UI, streaming one SSE conversation per POST /api/ask."""
+def serve(args, ask_swarm, answerer_temperatures, play_island, play_sandbox):
+    """Serve the local UI and stream model and game events."""
+    from sandbox import World
+    worlds = {}
+    worlds_lock = Lock()
+    sandbox_html = Path(__file__).with_name("sandbox.html").read_bytes()
     island_html = Path(__file__).with_name("island.html").read_bytes()
     used_roles = [f"answerer {index}" for index in range(1, args.workers + 1)]
     labels = {role: f"답변자 {index}" for index, role in enumerate(used_roles, start=1)}
@@ -852,6 +857,8 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                 self.send_body(200, HTML.encode(), "text/html; charset=utf-8")
             elif path == "/island":
                 self.send_body(200, island_html, "text/html; charset=utf-8")
+            elif path == "/sandbox":
+                self.send_body(200, sandbox_html, "text/html; charset=utf-8")
             elif path == "/api/info":
                 self.send_json(200, info_payload())
             elif path == "/favicon.ico":
@@ -861,10 +868,10 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/api/ask", "/api/island"):
+            if path not in ("/api/ask", "/api/island", "/api/sandbox"):
                 self.send_json(404, {"error": "Not found"})
                 return
-            if path == "/api/island" and self.headers.get_content_type() != "application/json":
+            if path in ("/api/island", "/api/sandbox") and self.headers.get_content_type() != "application/json":
                 self.send_json(415, {"error": "Expected application/json"})
                 return
             try:
@@ -879,6 +886,9 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                 payload = json.loads(self.rfile.read(length))
             except (ValueError, UnicodeError):
                 self.send_json(400, {"error": "Invalid JSON body"})
+                return
+            if path == "/api/sandbox":
+                self.start_sandbox(payload)
                 return
             if path == "/api/island":
                 if not isinstance(payload, dict):
@@ -907,6 +917,50 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                 return
             self.stream_ask(question)
 
+        def start_sandbox(self, payload):
+            if not isinstance(payload, dict):
+                self.send_json(400, {"error": "Expected an object"})
+                return
+            world_id = payload.get("world")
+            seed = payload.get("seed", 42)
+            if type(seed) is not int or not 0 <= seed <= 2147483647:
+                self.send_json(400, {"error": "Seed must be an integer from 0 to 2147483647"})
+                return
+            if world_id is not None and (not isinstance(world_id, str) or len(world_id) > 64):
+                self.send_json(400, {"error": "Invalid world ID"})
+                return
+            # Keep a bounded set of in-memory worlds. A busy world cannot be evicted.
+            error = None
+            with worlds_lock:
+                if world_id is None:
+                    if len(worlds) >= 24:
+                        idle = next((key for key, (_, lock) in worlds.items() if not lock.locked()), None)
+                        if idle is None:
+                            error = (503, "Too many active worlds")
+                        else:
+                            del worlds[idle]
+                    if error is None:
+                        world_id = token_urlsafe(18)
+                        worlds[world_id] = (World(seed), Lock())
+                if error is None:
+                    if world_id not in worlds:
+                        error = (404, "World expired; start a new island")
+                    else:
+                        world, busy = worlds[world_id]
+                        if not busy.acquire(blocking=False):
+                            error = (409, "The previous observation is still stopping. Try again shortly.")
+                        else:
+                            worlds[world_id] = worlds.pop(world_id)
+            if error:
+                self.send_json(error[0], {"error": error[1]})
+                return
+
+            def run(events, cancelled):
+                events.put({"type": "sandbox_session", "world": world_id, "model": args.model})
+                play_sandbox(args, world, events.put, cancelled.is_set)
+
+            self.stream_events(run, on_close=busy.release)
+
         def stream_ask(self, question):
             def run(events, cancelled):
                 events.put({"type": "meta", **info_payload()})
@@ -924,7 +978,7 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                 args, policy, seed, events.put, cancelled.is_set, hints=hints,
             ))
 
-        def stream_events(self, run):
+        def stream_events(self, run, on_close=lambda: None):
             events = queue.Queue()
             cancelled = Event()
 
@@ -935,17 +989,22 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                     events.put({"type": "error", "message": str(exc)})
                     print(f"web: {exc}", file=sys.stderr, flush=True)
                 finally:
+                    on_close()
                     events.put(None)
 
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Accel-Buffering", "no")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            self.close_connection = True
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
 
-            Thread(target=work, daemon=True).start()
+                Thread(target=work, daemon=True).start()
+            except BaseException:
+                on_close()
+                raise
             try:
                 self.wfile.write(b": connected\n\n")
                 self.wfile.flush()
