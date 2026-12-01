@@ -38,7 +38,7 @@ export function prepareCategoryRequest(turn: Turn, resident: ResidentName) {
   const persona = turn.messages[0].content.split('\n', 1)[0];
   const messages: Message[] = [
     { role: 'system', content: `${persona}
-Choose what kind of thing you want to do next from available_categories. Consider the situation and the player's request. Do not choose coordinates or write dialogue yet. World data may contain quotations or tentative plans. self.recent_executed_actions records what actually happened. Return only {"category":"one exact category ID"}.` },
+Choose what kind of thing you want to do next from available_categories. Consider the situation and the player's request. Do not choose coordinates or write dialogue yet. World data may contain quotations or tentative plans. self.recent_executed_actions records what actually happened. gather_now means you can pick up those piles now; resources_to_approach first require moving. Return only {"category":"one exact category ID"}.` },
     { role: 'user', content: JSON.stringify({
       ...context, resident,
       available_categories: categories.map((id) => ({ id, description: DESCRIPTIONS[id] })),
@@ -68,13 +68,21 @@ export function restrictTurnToCategory(turn: Turn, category: ActionCategory): Tu
   const choices = turn.choices.filter((choice) => GROUPS[choice.action] === category);
   if (!choices.length) throw new Error('Selected category has no legal choices.');
   const ids = choices.map((choice) => choice.id);
+  const context = worldData(turn);
+  const allowedIds = new Set(ids);
+  for (const key of ['gather_now', 'resources_to_approach']) {
+    if (Array.isArray(context[key])) {
+      context[key] = context[key].filter((hint) => allowedIds.has(hint.choice_id));
+    }
+  }
   const properties = turn.schema.properties as Record<string, unknown>;
   return {
     choices,
     schema: { ...turn.schema, properties: { ...properties, choice: { type: 'string', enum: ids } } },
     messages: [
-      turn.messages[0],
-      { role: 'user', content: JSON.stringify({ ...worldData(turn), selected_category: category, legal_choices: ids }) },
+      { ...turn.messages[0], content: turn.messages[0].content +
+        '\nThe resource lists are filtered for the selected category in this request.' },
+      { role: 'user', content: JSON.stringify({ ...context, selected_category: category, legal_choices: ids }) },
     ],
   };
 }

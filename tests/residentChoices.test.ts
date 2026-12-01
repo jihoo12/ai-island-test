@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { prepareCategoryRequest, restrictTurnToCategory } from '../src/ai/actionCategories.ts';
 import { applyResidentDecision, prepareResidentTurn, resolveResidentChoice } from '../src/ai/residentActions.ts';
 import { createInitialWorld, STRUCTURE_COSTS, VOXEL_BLOCK_LABELS } from '../src/sim/sandboxEngine.ts';
 import type { ResidentChoice } from '../src/types/ai';
@@ -271,4 +272,52 @@ test('execution history is bounded and excludes player logs and old unstructured
     executedAction: { action: 'gather', x: 5, y: 6, item: 'wood', target: null, woodDelta: 1, stoneDelta: 0 } });
   const input = JSON.parse(prepareResidentTurn(world, 'Nori', options).messages[1].content);
   assert.deepEqual(input.self.recent_executed_actions.map((a: { step: number }) => a.step), [3, 4, 5]);
+});
+
+test('resource hints separate exact gather IDs from approach moves without changing the menu', () => {
+  const world = fixture();
+  world.board[5][5].item = 'wood'; // Standing on the pile is legal.
+  world.board[6][6].item = 'stone'; // Within 1.5 tiles.
+  world.board[5][9].item = 'wood'; // Visible and reachable, but too far to gather.
+  world.board[5][8].item = 'stone'; // Another resident occupies the remote destination.
+  world.board[4][5].item = 'stone';
+  world.board[4][5].blocks = ['oak']; // Not a legal pile.
+  const before = structuredClone(world);
+  const turn = prepareResidentTurn(world, 'Nori', options);
+  const input = JSON.parse(turn.messages[1].content);
+  assert.deepEqual(input.gather_now, [
+    { x: 5, y: 5, item: 'wood', choice_id: 'gather:5:5' },
+    { x: 6, y: 6, item: 'stone', choice_id: 'gather:6:6' },
+  ]);
+  assert.deepEqual(input.resources_to_approach, [
+    { x: 9, y: 5, item: 'wood', choice_id: 'move:9:5' },
+  ]);
+  assert.ok(!input.legal_choices.includes('gather:9:5'));
+  assert.ok(!input.legal_choices.includes('move:8:5'));
+  assert.deepEqual(world, before);
+
+  const first = JSON.parse(prepareCategoryRequest(turn, 'Nori').messages[1].content);
+  assert.deepEqual(first.gather_now, input.gather_now);
+  assert.deepEqual(first.resources_to_approach, input.resources_to_approach);
+  const gather = JSON.parse(restrictTurnToCategory(turn, 'gather').messages[1].content);
+  assert.deepEqual(gather.gather_now, input.gather_now);
+  assert.deepEqual(gather.resources_to_approach, []);
+  const move = JSON.parse(restrictTurnToCategory(turn, 'explore').messages[1].content);
+  assert.deepEqual(move.gather_now, []);
+  assert.deepEqual(move.resources_to_approach, input.resources_to_approach);
+});
+
+test('approaching a pile makes it gatherable only on the following decision', () => {
+  const world = fixture();
+  world.board[5][9].item = 'wood';
+  const turn = prepareResidentTurn(world, 'Nori', options);
+  const before = JSON.parse(turn.messages[1].content);
+  assert.deepEqual(before.gather_now, []);
+  const moved = applyResidentDecision(world, 'Nori', select('move:9:5', turn.choices).decision, options);
+  assert.ok(moved.accepted);
+  assert.equal(moved.next.board[5][9].item, 'wood');
+  assert.deepEqual(moved.next.actors[0].bag, world.actors[0].bag);
+  const next = JSON.parse(prepareResidentTurn(moved.next, 'Nori', options).messages[1].content);
+  assert.deepEqual(next.gather_now, [{ x: 9, y: 5, item: 'wood', choice_id: 'gather:9:5' }]);
+  assert.deepEqual(next.resources_to_approach, []);
 });

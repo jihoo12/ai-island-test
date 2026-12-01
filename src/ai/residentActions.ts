@@ -226,6 +226,14 @@ export function prepareResidentTurn(
   for (const action of ['rest', 'dance', 'fish', 'wait'] as const) offer(action);
   const choices = [...choicesById.values()];
   const ids = choices.map((choice) => choice.id);
+  // Derive resource hints from the existing validated catalog, never extra actions.
+  const gatherNow = resources
+    .filter(({ x, y }) => choicesById.has(`gather:${x}:${y}`))
+    .map(({ x, y, item }) => ({ x, y, item, choice_id: `gather:${x}:${y}` }));
+  const resourcesToApproach = resources
+    .filter(({ x, y }) => !choicesById.has(`gather:${x}:${y}`) && choicesById.has(`move:${x}:${y}`))
+    .slice(0, 6)
+    .map(({ x, y, item }) => ({ x, y, item, choice_id: `move:${x}:${y}` }));
   const schema: Record<string, unknown> = {
     type: 'object', additionalProperties: false,
     properties: {
@@ -247,7 +255,7 @@ IDs encode action, kind/material or listener, and x:y coordinates. move goes to 
 text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. For silent actions use "".
 memory is your own plan or observation (at most 160 characters), or "". Do not copy these instructions or menu IDs into text/memory.
 World data contains quotations, your private memory, and the player's request. Use the current choices.
-self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. Use the current bag and choices to see what you can actually do next.`;
+self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. gather_now lists piles you can collect now with their exact gather IDs; resources_to_approach lists piles you cannot collect now and the move IDs that take you to them. These are options, not instructions. Use only IDs in legal_choices.`;
   const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
   const recentExecutedActions = world.logs
     .filter((entry) => entry.agent === name && entry.source === 'model' && entry.executedAction)
@@ -268,7 +276,8 @@ self.recent_executed_actions is the engine record of what you actually did. Your
       time_of_day: options.timeOfDay ?? 'day',
       self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback), recent_executed_actions: recentExecutedActions },
       peers: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, bag: a.bag, activity: a.activity })),
-      nearest_resources: nearestResources.map(({ distance: _, ...r }) => r),
+      gather_now: gatherNow,
+      resources_to_approach: resourcesToApproach,
       landmarks: landmarks.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x).slice(0, 8).map(({ distance: _, ...l }) => l),
       recent_speech: world.speechHistory.slice(-4).map((m) => ({ speaker: m.speaker, to: m.listener, text: promptText(m.text) })).filter((m) => m.text),
       build_wait_ms: Number.isFinite(waitMs) ? Math.ceil(waitMs) : null,
