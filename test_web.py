@@ -45,8 +45,11 @@ class WebUITest(unittest.TestCase):
                 system, user = (message["content"] for message in payload["messages"])
                 if "You live on a small island" in system:
                     menu = user.split("Choose one:\n", 1)[1].splitlines()
-                    choice = next((line for line in menu if "Build sign" in line), menu[-1])
-                    answer = json.dumps({"choice": int(choice.split(".", 1)[0]), "text": "작은 섬"})
+                    choice = next((line for line in menu if "Build sign" in line),
+                                  next(line for line in menu if line.endswith(". Wait")))
+                    answer = json.dumps({"choice": int(choice.split(".", 1)[0])})
+                elif "Write the exact words" in system:
+                    answer = json.dumps({"text": "작은 섬"})
                 elif "You are an islander" in system:
                     options = [line for line in user.splitlines() if re.match(r"^[1-5]\. ", line)]
                     schema = payload["format"]
@@ -289,11 +292,14 @@ class WebUITest(unittest.TestCase):
         second = self.post_sandbox({"world": first[0]["world"]})
         self.assertEqual(second[1]["board"], first[-1]["board"])
         self.assertEqual(second[-1]["step"], 24)
-        choices = self.requests[before:]
-        self.assertEqual(len(choices), 24)
-        self.assertTrue(all("choice" in data["format"]["properties"]
-                            and "text" in data["format"]["properties"] for _, data in choices))
-        self.assertIn("작은 섬", choices[-1][1]["messages"][1]["content"])
+        requests = [data for _, data in self.requests[before:]]
+        choices = [data for data in requests if data["format"]["required"] == ["choice"]]
+        writes = [data for data in requests if data["format"]["required"] == ["text"]]
+        self.assertEqual((len(choices), len(writes)), (24, 3))
+        self.assertTrue(all(set(data["format"]["properties"]) == {"choice"} for data in choices))
+        self.assertTrue(all("Choose one:" not in data["messages"][1]["content"] for data in writes))
+        self.assertEqual(sum(e["type"] == "sandbox_writing" for e in first + second), 3)
+        self.assertIn("작은 섬", choices[-1]["messages"][1]["content"])
         with self.assertRaises(HTTPError) as caught:
             self.post_sandbox({"world": "unknown"})
         self.assertEqual(caught.exception.code, 404)

@@ -113,6 +113,10 @@ function handle(e) {
     $("status").textContent = `${e.agent}의 차례예요.`;
     $("reason").textContent = "";
   }
+  if (e.type === "sandbox_writing") {
+    $("status").textContent = e.action === "sign" ? `${e.agent}이 표지판 문구를 쓰는 중이에요.` : `${e.agent}이 할 말을 고르는 중이에요.`;
+    $("reason").textContent = "";
+  }
   if (e.type === "sandbox_thinking") {
     $("thinking").hidden = false;
     $("reason").textContent += e.text;

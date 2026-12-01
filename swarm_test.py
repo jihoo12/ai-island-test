@@ -454,9 +454,10 @@ def play_island(args, policy, seed, emit, cancelled=lambda: False, *, hints=Fals
 
 
 def play_sandbox(args, world, emit, cancelled):
-    from sandbox import SYSTEM as SANDBOX_SYSTEM, choice_schema, run as run_sandbox
+    from sandbox import (SYSTEM as SANDBOX_SYSTEM, TEXT_SCHEMA, WRITING_SYSTEM,
+                         choice_schema, run as run_sandbox)
 
-    def choose(name, prompt, count):
+    def request(name, prompt, system, schema, limit, temperature):
         def delta(kind, text):
             if kind == "thinking":
                 emit({"type": "sandbox_thinking", "agent": name, "text": text})
@@ -464,11 +465,17 @@ def play_sandbox(args, world, emit, cancelled):
         return chat(
             args.host.rstrip("/") + "/api/chat", args.model, prompt, args.timeout,
             emit=delta if args.think else None, think=args.think,
-            system=SANDBOX_SYSTEM, limit=512 if args.think else 96, temperature=0.4,
-            format_schema=choice_schema(count),
+            system=system, limit=512 if args.think else limit, temperature=temperature,
+            format_schema=schema,
         )["output"]
 
-    run_sandbox(world, choose, emit, cancelled)
+    def choose(name, prompt, count):
+        return request(name, prompt, SANDBOX_SYSTEM, choice_schema(count), 48, 0.4)
+
+    def write(name, prompt):
+        return request(name, prompt, WRITING_SYSTEM, TEXT_SCHEMA, 96, 0.6)
+
+    run_sandbox(world, choose, emit, cancelled, write=write)
 
 
 def island_terminal(event):
