@@ -34,6 +34,9 @@ import {
   Droplets,
   PartyPopper,
   Wand2,
+  Cuboid,
+  Boxes,
+  Lightbulb,
 } from 'lucide-react';
 import type {
   AiBuildPace,
@@ -52,6 +55,7 @@ import {
   MATERIAL_LABELS,
   RESIDENT_META,
   STRUCTURE_LABELS,
+  VOXEL_BLOCK_LABELS,
   WORLD_SIZES,
 } from '../sim/sandboxEngine';
 
@@ -100,6 +104,11 @@ const BUILD_TOOLS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'inspect', label: '탐색', icon: MousePointerClick },
+  { id: 'block_oak', label: '참나무 블록', icon: Cuboid },
+  { id: 'block_cobble', label: '조약돌 블록', icon: Boxes },
+  { id: 'block_moss', label: '이끼 블록', icon: Cuboid },
+  { id: 'block_brick', label: '벽돌 블록', icon: Boxes },
+  { id: 'block_glow', label: '발광석 블록', icon: Lightbulb },
   { id: 'path', label: '돌길', icon: Footprints },
   { id: 'bench', label: '벤치', icon: Armchair },
   { id: 'sign', label: '표지판', icon: Signpost },
@@ -138,7 +147,7 @@ const BUILD_PACE_OPTIONS: Array<{ id: AiBuildPace; label: string; title: string 
   { id: 'active', label: '활발', title: '여백을 지키며 조금 더 자주 마을을 키웁니다' },
 ];
 
-const QUICK_TOPICS = ['새 건축 아이디어', '바다와 낚시', '오늘 기분'];
+const QUICK_TOPICS = ['블록 건축 대결', '새 건축 아이디어', '바다와 낚시', '오늘 기분'];
 
 export const ControlDock: React.FC<ControlDockProps> = ({
   world,
@@ -243,7 +252,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] text-[#9eb5aa] truncate">
-                    {RESIDENT_META[selectedResident.name].trait}
+                    {selectedResident.project
+                      ? `${selectedResident.project.style === 'weird' ? '엉뚱 실험 중' : '건축 시도 중'} · ${selectedResident.project.title} (${selectedResident.project.completed}/${selectedResident.project.total})`
+                      : RESIDENT_META[selectedResident.name].trait}
                   </div>
                 </div>
               </div>
@@ -309,13 +320,15 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 <span className="text-[#a4bfb2] shrink-0">{BIOME_LABELS[selectedTile.biome]}</span>
                 <span className="text-[#798f84]">·</span>
                 <span className="text-[#eef5f0] font-medium truncate">
-                  {selectedTile.structure
-                    ? `${STRUCTURE_LABELS[selectedTile.structure]}${selectedTile.text ? ` — "${selectedTile.text}"` : ''}`
-                    : selectedTile.item
-                      ? `${MATERIAL_LABELS[selectedTile.item]} 재료`
-                      : selectedTile.biome === 'water'
-                        ? '잔잔한 연못 물결'
-                        : '비어 있는 지형'}
+                  {selectedTile.blocks && selectedTile.blocks.length > 0
+                    ? `블록 ${selectedTile.blocks.length}단 (맨 위: ${VOXEL_BLOCK_LABELS[selectedTile.blocks[selectedTile.blocks.length - 1]]})`
+                    : selectedTile.structure
+                      ? `${STRUCTURE_LABELS[selectedTile.structure]}${selectedTile.text ? ` — "${selectedTile.text}"` : ''}`
+                      : selectedTile.item
+                        ? `${MATERIAL_LABELS[selectedTile.item]} 재료`
+                        : selectedTile.biome === 'water'
+                          ? '잔잔한 연못 물결'
+                          : '비어 있는 지형'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -435,7 +448,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <span aria-hidden="true">·</span>
             <span className="font-mono-num">
               {hoveredTile && world.board[hoveredTile.y]?.[hoveredTile.x]
-                ? `${BIOME_LABELS[world.board[hoveredTile.y][hoveredTile.x].biome]} (${hoveredTile.x}, ${hoveredTile.y})`
+                ? `${BIOME_LABELS[world.board[hoveredTile.y][hoveredTile.x].biome]} (${hoveredTile.x}, ${hoveredTile.y})${
+                    world.board[hoveredTile.y][hoveredTile.x].blocks?.length
+                      ? ` · 블록 ${world.board[hoveredTile.y][hoveredTile.x].blocks!.length}단`
+                      : ''
+                  }`
                 : `${world.size}×${world.size} 오픈월드`}
             </span>
           </div>
@@ -563,7 +580,19 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                         />
                         <span className="font-semibold">{actor.name}</span>
                         <span className="text-[#88a196]">·</span>
-                        <span className="text-[#a8c4b6]">{ACTIVITY_LABELS[actor.activity]}</span>
+                        <span
+                          className={
+                            actor.project
+                              ? actor.project.style === 'weird'
+                                ? 'text-[#f2c37c]'
+                                : 'text-[#84e1bc]'
+                              : 'text-[#a8c4b6]'
+                          }
+                        >
+                          {actor.project
+                            ? `${actor.project.style === 'weird' ? '엉뚱' : '건축'}: ${actor.project.title}`
+                            : ACTIVITY_LABELS[actor.activity]}
+                        </span>
                       </button>
                     );
                   })}
@@ -708,9 +737,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   <span>
                     {activeTool === 'inspect'
                       ? '섬의 타일이나 주민을 클릭해 상태를 확인하고 대화할 수 있어요.'
-                      : activeTool === 'erase'
-                        ? '비우고 싶은 3D 타일을 클릭하면 구조물이나 재료가 바로 철거돼요.'
-                        : '원하는 3D 타일을 클릭해 자유롭게 배치해 보세요. 주민들이 달려와 반응할 거예요!'}
+                      : activeTool.startsWith('block_')
+                        ? '타일을 클릭할 때마다 블록이 위로 1단씩 쌓여요 (최대 6단). 철거 도구로 맨 위 블록부터 부술 수 있어요.'
+                        : activeTool === 'erase'
+                          ? '타일을 클릭하면 쌓인 블록의 맨 윗단부터 부수거나, 구조물·재료를 깔끔하게 철거해요.'
+                          : '원하는 3D 타일을 클릭해 자유롭게 배치해 보세요. 주민들이 달려와 반응할 거예요!'}
                   </span>
                 )}
               </div>

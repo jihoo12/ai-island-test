@@ -4,6 +4,8 @@ export type MaterialKind = '' | 'wood' | 'stone';
 
 export type TileBiome = 'sand' | 'meadow' | 'forest' | 'hill' | 'water';
 
+export type VoxelBlockKind = 'oak' | 'cobble' | 'moss' | 'brick' | 'glow';
+
 export type StructureKind =
   | ''
   | 'path'
@@ -19,6 +21,11 @@ export type StructureKind =
 
 export type BuildTool =
   | 'inspect'
+  | 'block_oak'
+  | 'block_cobble'
+  | 'block_moss'
+  | 'block_brick'
+  | 'block_glow'
   | 'path'
   | 'bench'
   | 'sign'
@@ -65,7 +72,26 @@ export interface TileData {
   /** Stepped voxel-style terrain height: 0 = shoreline/lowland, 1 = meadow/forest, 2 = highland hill */
   elevation: number;
   biome: TileBiome;
+  /** Stackable Minecraft-style voxel blocks placed on top of this tile (bottom -> top, max 6) */
+  blocks?: VoxelBlockKind[];
   builtAt?: number;
+}
+
+export interface BlockPlanStep {
+  x: number;
+  y: number;
+  block: VoxelBlockKind;
+  /** Optional mischievous step: pop the top block right back off! */
+  remove?: boolean;
+}
+
+export interface BlockProject {
+  title: string;
+  /** 'architect' = genuine structure attempt; 'weird' = funny/absurd sandbox shenanigans */
+  style: 'architect' | 'weird';
+  steps: BlockPlanStep[];
+  completed: number;
+  total: number;
 }
 
 export interface ActorData {
@@ -84,6 +110,8 @@ export interface ActorData {
   activity: ResidentActivity;
   activityUntil: number;
   activityTarget?: string;
+  /** Ongoing multi-block building attempt or goofy voxel experiment */
+  project?: BlockProject;
   lastSpeech?: {
     text: string;
     to?: ResidentName | '모두';

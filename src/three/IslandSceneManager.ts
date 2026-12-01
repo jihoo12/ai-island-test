@@ -9,6 +9,7 @@ import type {
   ResidentName,
   SelectedTarget,
   TimeOfDay,
+  VoxelBlockKind,
 } from '../types/sandbox';
 import { ACTIVITY_LABELS, RESIDENT_META } from '../sim/sandboxEngine';
 import {
@@ -34,6 +35,7 @@ import { createGrassTexture, createSandTexture } from './textures';
 export const TILE_SIZE = 1.95;
 const GROUND_Y = 0.0;
 const TILE_STEP_Y = 0.42;
+const BLOCK_HEIGHT = 0.92;
 
 // Module-scope reusable scratch objects (Zero GC inside render loop!)
 const _vec3A = new THREE.Vector3();
@@ -206,6 +208,7 @@ export class IslandSceneManager {
   // Scene groups
   private terrainGroup = new THREE.Group();
   private tilePadsGroup = new THREE.Group();
+  private voxelBlocksGroup = new THREE.Group();
   private tileContentGroup = new THREE.Group();
   private residentsGroup = new THREE.Group();
   private ambientGroup = new THREE.Group();
@@ -215,16 +218,19 @@ export class IslandSceneManager {
   // State tracking
   private currentSize = 0;
   private currentTerrainKey = '';
+  private lastVoxelSignature = '';
   private worldSnapshot: IslandWorldState | null = null;
   private tileVisuals = new Map<string, TileVisualRecord>();
   private residentAnims = new Map<ResidentName, ResidentAnimState>();
   private tileHitInst: THREE.InstancedMesh | null = null;
+  private voxelHitEntries: Array<{ mesh: THREE.InstancedMesh; coords: Array<{ x: number; y: number }> }> = [];
   private residentHitMeshes: THREE.Mesh[] = [];
   private pressedKeys = new Set<string>();
   private clouds: Array<{ mesh: THREE.Group; speed: number; radius: number; angle: number; y: number }> = [];
   private birds: Array<{ mesh: THREE.Group; leftWing: THREE.Mesh; rightWing: THREE.Mesh; angle: number; radius: number; y: number; speed: number }> = [];
   private grassTexture: THREE.CanvasTexture;
   private sandTexture: THREE.CanvasTexture;
+  private voxelMaterials: Record<VoxelBlockKind, THREE.MeshStandardMaterial>;
 
   // Camera & Atmosphere transitions
   private timeOfDay: TimeOfDay = 'day';
@@ -342,11 +348,45 @@ export class IslandSceneManager {
     this.palette = createMaterialPalette(this.maxAnisotropy, this.isSoftwareGl);
     this.grassTexture = createGrassTexture(this.maxAnisotropy, 3);
     this.sandTexture = createSandTexture(this.maxAnisotropy);
+    this.voxelMaterials = {
+      oak: new THREE.MeshStandardMaterial({
+        map: this.palette.woodPlank.map,
+        color: 0xffffff,
+        roughness: 0.82,
+        metalness: 0.02,
+      }),
+      cobble: new THREE.MeshStandardMaterial({
+        map: this.palette.stone.map,
+        color: 0xffffff,
+        roughness: 0.9,
+        metalness: 0.04,
+      }),
+      moss: new THREE.MeshStandardMaterial({
+        map: this.grassTexture,
+        color: 0xffffff,
+        roughness: 0.88,
+        metalness: 0.0,
+      }),
+      brick: new THREE.MeshStandardMaterial({
+        map: this.palette.shingle.map,
+        color: 0xffffff,
+        roughness: 0.85,
+        metalness: 0.02,
+      }),
+      glow: new THREE.MeshStandardMaterial({
+        color: 0xfff2be,
+        emissive: 0xffb347,
+        emissiveIntensity: 0.85,
+        roughness: 0.36,
+        metalness: 0.04,
+      }),
+    };
 
     // Add hierarchy groups
     this.scene.add(
       this.terrainGroup,
       this.tilePadsGroup,
+      this.voxelBlocksGroup,
       this.tileContentGroup,
       this.residentsGroup,
       this.ambientGroup,
@@ -556,6 +596,12 @@ export class IslandSceneManager {
     return tile.elevation * TILE_STEP_Y;
   }
 
+  private tileTopSurfaceY(gx: number, gy: number): number {
+    const base = this.tileSurfaceY(gx, gy);
+    const stack = this.worldSnapshot?.board[gy]?.[gx]?.blocks?.length ?? 0;
+    return base + stack * BLOCK_HEIGHT;
+  }
+
   private groundHeightAt(wx: number, wz: number, size: number): number {
     const half = (size - 1) / 2;
     const gxFloat = wx / TILE_SIZE + half;
@@ -565,7 +611,13 @@ export class IslandSceneManager {
 
     // Inside the terraced Minecraft-style open-world tile grid
     if (this.worldSnapshot && rx >= 0 && rx < size && ry >= 0 && ry < size) {
-      return this.tileSurfaceY(rx, ry);
+      const tile = this.worldSnapshot.board[ry]?.[rx];
+      const base = this.tileSurfaceY(rx, ry);
+      // Let residents step naturally onto 1-block-high stairs/platforms without teleporting up tall walls
+      if (tile?.blocks && tile.blocks.length === 1) {
+        return base + BLOCK_HEIGHT;
+      }
+      return base;
     }
 
     const boardSpan = size * TILE_SIZE;
@@ -874,6 +926,106 @@ export class IslandSceneManager {
     this.applyCameraPreset(this.cameraPreset, false);
   }
 
+  /** Rebuild Minecraft-style stacked 3D voxel blocks using at most 5 pooled InstancedMeshes. */
+  private syncVoxelBlocks(world: IslandWorldState) {
+    const sigParts: string[] = [`${world.size}:${world.seed}`];
+    for (let y = 0; y < world.size; y++) {
+      for (let x = 0; x < world.size; x++) {
+        const blocks = world.board[y][x].blocks;
+        if (blocks && blocks.length > 0) {
+          sigParts.push(`${x},${y}:${blocks.join('')}`);
+        }
+      }
+    }
+    const signature = sigParts.join('|');
+    if (signature === this.lastVoxelSignature) return;
+    this.lastVoxelSignature = signature;
+
+    this.disposeGroupChildren(this.voxelBlocksGroup);
+    this.voxelHitEntries = [];
+
+    const buckets: Record<
+      VoxelBlockKind,
+      Array<{ x: number; y: number; k: number; wx: number; wy: number; wz: number }>
+    > = {
+      oak: [],
+      cobble: [],
+      moss: [],
+      brick: [],
+      glow: [],
+    };
+
+    const half = (world.size - 1) / 2;
+    for (let y = 0; y < world.size; y++) {
+      for (let x = 0; x < world.size; x++) {
+        const tile = world.board[y][x];
+        if (!tile.blocks || tile.blocks.length === 0) continue;
+        const wx = (x - half) * TILE_SIZE;
+        const wz = (y - half) * TILE_SIZE;
+        const baseY = tile.biome === 'water' ? -0.18 : tile.elevation * TILE_STEP_Y;
+        for (let k = 0; k < tile.blocks.length; k++) {
+          const kind = tile.blocks[k];
+          buckets[kind].push({
+            x,
+            y,
+            k,
+            wx,
+            wy: baseY + (k + 0.5) * BLOCK_HEIGHT,
+            wz,
+          });
+        }
+      }
+    }
+
+    const kinds: VoxelBlockKind[] = ['oak', 'cobble', 'moss', 'brick', 'glow'];
+    for (const kind of kinds) {
+      const items = buckets[kind];
+      if (items.length === 0) continue;
+
+      const geo = new THREE.BoxGeometry(TILE_SIZE - 0.06, BLOCK_HEIGHT, TILE_SIZE - 0.06);
+      const inst = new THREE.InstancedMesh(geo, this.voxelMaterials[kind], items.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.layers.enable(1); // Allow clicking directly on tall block stacks!
+
+      const coords: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        _dummy.position.set(it.wx, it.wy, it.wz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        inst.setMatrixAt(i, _dummy.matrix);
+
+        // Subtle deterministic tint variation so stacked blocks look crisp & tactile
+        const jitter = (((it.x * 13 + it.y * 29 + it.k * 7) % 5) - 2) * 0.018;
+        if (kind === 'oak') {
+          _colorA.setHSL(0.082, 0.48, 0.58 + jitter);
+        } else if (kind === 'cobble') {
+          _colorA.setHSL(0.54, 0.06, 0.68 + jitter);
+        } else if (kind === 'moss') {
+          _colorA.setHSL(0.31, 0.42, 0.48 + jitter);
+        } else if (kind === 'brick') {
+          _colorA.setHSL(0.036, 0.52, 0.47 + jitter);
+        } else {
+          _colorA.setHSL(0.12, 0.92, 0.8 + jitter * 0.4);
+        }
+        inst.setColorAt(i, _colorA);
+        coords.push({ x: it.x, y: it.y });
+      }
+
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      this.voxelBlocksGroup.add(inst);
+      this.voxelHitEntries.push({ mesh: inst, coords });
+    }
+
+    if (this.hoveredTile) {
+      this.hoverRing.position.y = this.tileTopSurfaceY(this.hoveredTile.x, this.hoveredTile.y) + 0.042;
+    }
+  }
+
   /** Synchronize the 3D world with the latest React simulation state. */
   public syncWorld(world: IslandWorldState) {
     this.worldSnapshot = world;
@@ -882,6 +1034,9 @@ export class IslandSceneManager {
     if (this.currentTerrainKey !== terrainKey) {
       this.rebuildIslandTerrain(world);
     }
+
+    // 0. Sync stackable Minecraft-style 3D voxel blocks
+    this.syncVoxelBlocks(world);
 
     // 1. Diff tile props & structures
     const activeKeys = new Set<string>();
@@ -1104,7 +1259,11 @@ export class IslandSceneManager {
       }
     }
     this.gridToWorld(tx, ty, this.worldSnapshot.size, _vec3A);
-    this.selectRing.position.set(_vec3A.x, _vec3A.y + 0.048, _vec3A.z);
+    const ringY =
+      this.selectedTarget.kind === 'tile'
+        ? this.tileTopSurfaceY(Math.round(tx), Math.round(ty)) + 0.048
+        : _vec3A.y + 0.048;
+    this.selectRing.position.set(_vec3A.x, ringY, _vec3A.z);
     this.selectRing.visible = true;
   }
 
@@ -1184,15 +1343,36 @@ export class IslandSceneManager {
 
   private raycastTile(): { x: number; y: number } | null {
     if (!this.tileHitInst || this.currentSize <= 0) return null;
-    const hits = this.raycaster.intersectObject(this.tileHitInst, false);
-    if (hits.length > 0 && typeof hits[0].instanceId === 'number') {
-      const id = hits[0].instanceId;
-      return {
+
+    let bestDist = Infinity;
+    let bestTile: { x: number; y: number } | null = null;
+
+    // Check stacked voxel blocks first so clicking tall towers hits the exact stack
+    for (const entry of this.voxelHitEntries) {
+      const hits = this.raycaster.intersectObject(entry.mesh, false);
+      if (hits.length > 0 && typeof hits[0].instanceId === 'number' && hits[0].distance < bestDist) {
+        const coord = entry.coords[hits[0].instanceId];
+        if (coord) {
+          bestDist = hits[0].distance;
+          bestTile = coord;
+        }
+      }
+    }
+
+    const terrainHits = this.raycaster.intersectObject(this.tileHitInst, false);
+    if (
+      terrainHits.length > 0 &&
+      typeof terrainHits[0].instanceId === 'number' &&
+      terrainHits[0].distance < bestDist
+    ) {
+      const id = terrainHits[0].instanceId;
+      bestTile = {
         x: id % this.currentSize,
         y: Math.floor(id / this.currentSize),
       };
     }
-    return null;
+
+    return bestTile;
   }
 
   private onPointerMove = (e: PointerEvent) => {
@@ -1209,7 +1389,7 @@ export class IslandSceneManager {
       if (!this.hoveredTile || this.hoveredTile.x !== x || this.hoveredTile.y !== y) {
         this.hoveredTile = { x, y };
         this.gridToWorld(x, y, this.currentSize, _vec3A);
-        this.hoverRing.position.set(_vec3A.x, _vec3A.y + 0.042, _vec3A.z);
+        this.hoverRing.position.set(_vec3A.x, this.tileTopSurfaceY(x, y) + 0.042, _vec3A.z);
         this.hoverRing.visible = true;
         this.renderer.domElement.style.cursor = 'pointer';
         this.callbacks.onTileHover({ x, y });
@@ -1350,6 +1530,12 @@ export class IslandSceneManager {
       this.renderer.toneMappingExposure,
       atmo.exposure,
       3.0,
+      dt,
+    );
+    this.voxelMaterials.glow.emissiveIntensity = THREE.MathUtils.damp(
+      this.voxelMaterials.glow.emissiveIntensity,
+      0.55 + atmo.fireLightScale * 0.55,
+      4.0,
       dt,
     );
 
@@ -1635,6 +1821,10 @@ export class IslandSceneManager {
       const inBounds = inFront && sx > 24 && sx < width - 24 && sy > 52 && sy < height - 60;
 
       const hasRecentSpeech = actor.lastSpeech && nowMs - actor.lastSpeech.at < 6800;
+      const proj = actor.project;
+      const subtitle = proj
+        ? `${proj.style === 'weird' ? '엉뚱' : '건축'} · ${proj.title} (${proj.completed}/${proj.total})`
+        : ACTIVITY_LABELS[actor.activity] || actor.mood;
       labels.push({
         id: `res-${actor.name}`,
         kind: hasRecentSpeech ? 'speech' : 'resident',
@@ -1642,7 +1832,7 @@ export class IslandSceneManager {
         y: sy,
         visible: inBounds,
         title: actor.name,
-        subtitle: ACTIVITY_LABELS[actor.activity] || actor.mood,
+        subtitle,
         recipient: hasRecentSpeech ? actor.lastSpeech!.to : undefined,
         body: hasRecentSpeech ? actor.lastSpeech!.text : undefined,
         accent: RESIDENT_META[actor.name].color,
@@ -1671,7 +1861,10 @@ export class IslandSceneManager {
   }
 
   private isSharedPaletteMaterial(mat: THREE.Material): boolean {
-    return Object.values(this.palette).includes(mat as never);
+    return (
+      Object.values(this.palette).includes(mat as never) ||
+      Object.values(this.voxelMaterials).includes(mat as THREE.MeshStandardMaterial)
+    );
   }
 
   public dispose() {
@@ -1697,9 +1890,11 @@ export class IslandSceneManager {
 
     this.disposeGroupChildren(this.terrainGroup);
     this.disposeGroupChildren(this.tilePadsGroup);
+    this.disposeGroupChildren(this.voxelBlocksGroup);
     this.disposeGroupChildren(this.residentsGroup);
     this.disposeGroupChildren(this.ambientGroup);
 
+    Object.values(this.voxelMaterials).forEach((m) => m.dispose());
     this.grassTexture.dispose();
     this.sandTexture.dispose();
     this.palette.textures.forEach((t) => t.dispose());

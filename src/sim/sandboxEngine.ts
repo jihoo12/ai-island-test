@@ -3,6 +3,8 @@ import type {
   ActorData,
   AiBuildPace,
   AutonomyLevel,
+  BlockPlanStep,
+  BlockProject,
   BuildTool,
   ChatMessage,
   ConversationTurn,
@@ -16,11 +18,22 @@ import type {
   StructureKind,
   TileBiome,
   TileData,
+  VoxelBlockKind,
 } from '../types/sandbox';
 
 export const RESIDENT_NAMES: readonly ResidentName[] = ['Nori', 'Mugi', 'Sora'];
 
 export const WORLD_SIZES = [12, 16, 24] as const;
+
+export const MAX_BLOCK_STACK = 6;
+
+export const VOXEL_BLOCK_LABELS: Record<VoxelBlockKind, string> = {
+  oak: '참나무 블록',
+  cobble: '조약돌 블록',
+  moss: '이끼 블록',
+  brick: '벽돌 블록',
+  glow: '발광석 블록',
+};
 
 export const BIOME_LABELS: Record<TileBiome, string> = {
   sand: '모래 해변',
@@ -252,6 +265,15 @@ const GENERAL_CONVERSATIONS: ConversationTemplate[] = [
       { speaker: a, listener: b, text: '캠프장에서 해변 쪽으로 이어지는 작은 돌길을 조금씩 만들어 볼까?', emote: 'chat' },
       { speaker: b, listener: a, text: '좋은 생각이야! 천천히 한 칸씩 이어 나가면 진짜 마을 길 같겠어.', emote: 'chat' },
       { speaker: a, listener: b, text: '응, 서두르지 말고 산책하면서 하나씩 놓아보자.', emote: 'wave' },
+    ],
+  },
+  {
+    topic: '블록 건축 대결',
+    turns: (a, b, c) => [
+      { speaker: a, listener: '모두', text: '우리 블록 쌓아서 각자 멋진 걸 만들어 볼까? 나는 제대로 된 돌 망루 지을래!', emote: 'wave' },
+      { speaker: b, listener: a, text: '오! 그럼 나는 감성 넘치는 전위 예술 블록 조각을 쌓아볼게.', emote: 'chat' },
+      { speaker: c, listener: '모두', text: '나는 그냥 하늘 닿을 때까지 1칸 기둥이나 쌓아볼까 봐~ 헤헤!', emote: 'dance' },
+      { speaker: a, listener: c, text: '잠깐, 1칸 기둥은 대체 왜 쌓는 거야?!', emote: 'wave' },
     ],
   },
 ];
@@ -574,8 +596,8 @@ function canAiBuildNow(
   if (aiBuildPace === 'off') return false;
 
   const speedDiv = Math.max(1, Math.sqrt(speed));
-  const globalCooldown = aiBuildPace === 'active' ? 6500 / speedDiv : 15000 / speedDiv;
-  const personalCooldown = aiBuildPace === 'active' ? 11000 / speedDiv : 24000 / speedDiv;
+  const globalCooldown = aiBuildPace === 'active' ? 6000 / speedDiv : 13500 / speedDiv;
+  const personalCooldown = aiBuildPace === 'active' ? 10500 / speedDiv : 21000 / speedDiv;
 
   if (world.lastAiBuildAt && now - world.lastAiBuildAt < globalCooldown) return false;
   if (actor.lastBuiltAt && now - actor.lastBuiltAt < personalCooldown) return false;
@@ -588,6 +610,175 @@ function canAiBuildNow(
   return true;
 }
 
+function countTotalVoxelBlocks(board: TileData[][]): number {
+  let total = 0;
+  for (let y = 0; y < board.length; y++) {
+    for (let x = 0; x < board[y].length; x++) {
+      total += board[y][x].blocks?.length ?? 0;
+    }
+  }
+  return total;
+}
+
+/** Check if a tile can safely accept a voxel block (dry land, no conflicting structure, under stack cap) */
+function canPlaceVoxelAt(board: TileData[][], x: number, y: number): boolean {
+  const tile = board[y]?.[x];
+  if (!tile) return false;
+  if (tile.biome === 'water' || tile.structure) return false;
+  return (tile.blocks?.length ?? 0) < MAX_BLOCK_STACK;
+}
+
+/**
+ * Generate a multi-step Minecraft-style voxel block project for an AI resident!
+ * Roughly half are genuine architectural attempts (watchtower, cabin wall, stairs, brick gate),
+ * and half are hilarious/weird sandbox shenanigans (1x1 sky nerd-pole, chaotic modern art,
+ * placing & immediately breaking a block in confusion, random wall in an empty field, or photobombing!).
+ */
+function createBlockProjectForResident(
+  world: IslandWorldState,
+  actor: ActorData,
+  rng: () => number,
+): BlockProject | null {
+  const board = world.board;
+  const size = world.size;
+  const maxWorldBlocks = Math.round(size * size * 0.55);
+  if (countTotalVoxelBlocks(board) >= maxWorldBlocks) return null;
+
+  // Find a scenic open anchor spot near the resident with breathing room
+  const openSpots = findTiles(board, (t, x, y) => {
+    if (x < 2 || y < 2 || x > size - 3 || y > size - 3) return false;
+    if (!canPlaceVoxelAt(board, x, y) || (t.blocks?.length ?? 0) > 0) return false;
+    return countNeighborStructures(board, x, y) <= 1;
+  });
+  if (openSpots.length === 0) return null;
+
+  const sortedSpots = [...openSpots].sort(
+    (a, b) => Math.hypot(a.x - actor.x, a.y - actor.y) - Math.hypot(b.x - actor.x, b.y - actor.y),
+  );
+  const anchor = pick(sortedSpots.slice(0, Math.min(8, sortedSpots.length)), rng);
+  const ax = anchor.x;
+  const ay = anchor.y;
+
+  // Each resident has their own tendency toward serious architecture vs. goofy experiments!
+  const weirdChance = actor.name === 'Sora' ? 0.62 : actor.name === 'Mugi' ? 0.52 : 0.42;
+  const isWeird = rng() < weirdChance;
+
+  const filterValid = (raw: BlockPlanStep[]): BlockPlanStep[] =>
+    raw.filter((s) => s.x >= 1 && s.y >= 1 && s.x < size - 1 && s.y < size - 1 && canPlaceVoxelAt(board, s.x, s.y));
+
+  if (!isWeird) {
+    // --- GENUINE ARCHITECTURAL ATTEMPTS ---
+    const blueprint = Math.floor(rng() * 4);
+    if (blueprint === 0) {
+      // Stone watchtower with glowing beacon on top
+      const steps = filterValid([
+        { x: ax, y: ay, block: 'cobble' },
+        { x: ax, y: ay, block: 'cobble' },
+        { x: ax, y: ay, block: 'cobble' },
+        { x: ax, y: ay, block: 'glow' },
+        { x: ax + 1, y: ay, block: 'oak' },
+      ]);
+      if (steps.length >= 3) {
+        return { title: '돌 망루 건축', style: 'architect', steps, completed: 0, total: steps.length };
+      }
+    } else if (blueprint === 1) {
+      // Mini oak & brick cottage corner wall
+      const steps = filterValid([
+        { x: ax, y: ay, block: 'cobble' },
+        { x: ax + 1, y: ay, block: 'oak' },
+        { x: ax, y: ay + 1, block: 'oak' },
+        { x: ax, y: ay, block: 'oak' },
+        { x: ax + 1, y: ay, block: 'oak' },
+        { x: ax, y: ay + 1, block: 'glow' },
+      ]);
+      if (steps.length >= 4) {
+        return { title: '오두막 벽체 짓기', style: 'architect', steps, completed: 0, total: steps.length };
+      }
+    } else if (blueprint === 2) {
+      // 3-step staircase lookout
+      const steps = filterValid([
+        { x: ax, y: ay, block: 'oak' },
+        { x: ax + 1, y: ay, block: 'cobble' },
+        { x: ax + 1, y: ay, block: 'oak' },
+        { x: ax + 2, y: ay, block: 'cobble' },
+        { x: ax + 2, y: ay, block: 'cobble' },
+        { x: ax + 2, y: ay, block: 'glow' },
+      ]);
+      if (steps.length >= 4) {
+        return { title: '계단식 전망대', style: 'architect', steps, completed: 0, total: steps.length };
+      }
+    } else {
+      // Twin brick archway pillars
+      const steps = filterValid([
+        { x: ax, y: ay, block: 'brick' },
+        { x: ax, y: ay, block: 'brick' },
+        { x: ax + 2, y: ay, block: 'brick' },
+        { x: ax + 2, y: ay, block: 'brick' },
+        { x: ax, y: ay, block: 'glow' },
+        { x: ax + 2, y: ay, block: 'glow' },
+      ]);
+      if (steps.length >= 4) {
+        return { title: '벽돌 쌍둥이 기둥', style: 'architect', steps, completed: 0, total: steps.length };
+      }
+    }
+  }
+
+  // --- WEIRD / GOOFY / CHAOTIC SANDBOX EXPERIMENTS ---
+  const gimmick = Math.floor(rng() * 4);
+  if (gimmick === 0) {
+    // Classic Minecraft 1x1 sky nerd-pole!
+    const poleMat: VoxelBlockKind = pick(['oak', 'moss', 'brick', 'cobble'], rng);
+    const steps = filterValid([
+      { x: ax, y: ay, block: poleMat },
+      { x: ax, y: ay, block: poleMat },
+      { x: ax, y: ay, block: poleMat },
+      { x: ax, y: ay, block: poleMat },
+      { x: ax, y: ay, block: 'glow' },
+    ]);
+    if (steps.length >= 3) {
+      return { title: '하늘 닿는 1칸 기둥', style: 'weird', steps, completed: 0, total: steps.length };
+    }
+  } else if (gimmick === 1) {
+    // Chaotic mismatched "modern art" zig-zag sculpture
+    const steps = filterValid([
+      { x: ax, y: ay, block: 'moss' },
+      { x: ax, y: ay, block: 'brick' },
+      { x: ax + 1, y: ay + 1, block: 'glow' },
+      { x: ax - 1, y: ay + 1, block: 'oak' },
+      { x: ax - 1, y: ay + 1, block: 'moss' },
+    ]);
+    if (steps.length >= 3) {
+      return { title: '정체불명 현대 조각', style: 'weird', steps, completed: 0, total: steps.length };
+    }
+  } else if (gimmick === 2) {
+    // Indecisive builder: places a block, doubts it, smashes it, tries another!
+    const steps = filterValid([
+      { x: ax, y: ay, block: 'oak' },
+      { x: ax, y: ay, block: 'oak', remove: true },
+      { x: ax, y: ay, block: 'brick' },
+      { x: ax, y: ay, block: 'brick', remove: true },
+      { x: ax, y: ay, block: 'moss' },
+      { x: ax, y: ay, block: 'glow' },
+    ]);
+    if (steps.length >= 3) {
+      return { title: '쌓았다 부수기 고민', style: 'weird', steps, completed: 0, total: steps.length };
+    }
+  } else {
+    // Random solitary wall in an empty field ("invisible house")
+    const steps = filterValid([
+      { x: ax, y: ay, block: 'brick' },
+      { x: ax + 1, y: ay, block: 'brick' },
+      { x: ax, y: ay, block: 'moss' },
+      { x: ax + 1, y: ay, block: 'glow' },
+    ]);
+    if (steps.length >= 3) {
+      return { title: '허허벌판 투명 집 벽', style: 'weird', steps, completed: 0, total: steps.length };
+    }
+  }
+
+  return null;
+}
+
 /** Pick a scenic, well-spaced tile for AI construction so meadows never turn into cluttered walls. */
 function pickOrganicBuildSpot(
   board: TileData[][],
@@ -596,7 +787,7 @@ function pickOrganicBuildSpot(
   rng: () => number,
 ): { x: number; y: number; tile: TileData } | null {
   const candidates = findTiles(board, (t, x, y) => {
-    if (!isBuildableTile(t)) return false;
+    if (!isBuildableTile(t) || (t.blocks?.length ?? 0) > 0) return false;
     const neighbors = countNeighborStructures(board, x, y);
     if (chosenStruct === 'path') {
       // Paths look best connecting near existing structures without forming huge solid blocks
@@ -706,8 +897,50 @@ function buildConversationScript(
     };
   }
 
+  // React to ongoing or completed voxel block creations (real architecture vs. goofy shenanigans!)
+  const builderWithProject = world.actors.find((act) => act.project);
+  if (builderWithProject && builderWithProject.project && rng() < 0.38) {
+    const builder = builderWithProject.name;
+    const observer = participants.find((p) => p !== builder) ?? a;
+    const third = participants.find((p) => p !== builder && p !== observer) ?? c;
+    const proj = builderWithProject.project;
+    if (proj.style === 'weird') {
+      return {
+        topic: `${builder}의 엉뚱한 블록 실험`,
+        turns: [
+          { speaker: observer, listener: builder, text: `${builder}, 저기 쌓고 있는 "${proj.title}"... 대체 정체가 뭐야?!`, emote: 'wave' },
+          { speaker: builder, listener: observer, text: '쉿! 이건 평범한 건축이 아니라 영감이 폭발한 예술 작품이라고!', emote: 'dance' },
+          { speaker: third, listener: '모두', text: '음... 솔직히 엄청 엉뚱한데 묘하게 웃기고 귀여운데?', emote: 'chat' },
+          { speaker: builder, listener: '모두', text: '거봐! 끝까지 지켜봐 줘, 곧 전설이 될 거니까!', emote: 'wave' },
+        ],
+      };
+    }
+    return {
+      topic: `${builder}의 ${proj.title}`,
+      turns: [
+        { speaker: observer, listener: builder, text: `오 ${builder}, 블록 하나하나 쌓아서 "${proj.title}" 제대로 만들고 있네!`, emote: 'admire' },
+        { speaker: builder, listener: observer, text: '응! 균형 맞춰서 튼튼하게 올려보려고 집중하고 있어.', emote: 'chat' },
+        { speaker: third, listener: '모두', text: '완성되면 다 같이 올라가서 구경하자! 기대된다~', emote: 'dance' },
+      ],
+    };
+  }
+
+  const blockTiles = findTiles(world.board, (t) => (t.blocks?.length ?? 0) >= 2);
+  if (blockTiles.length > 0 && rng() < 0.28) {
+    const tall = blockTiles.sort((t1, t2) => (t2.tile.blocks?.length ?? 0) - (t1.tile.blocks?.length ?? 0))[0];
+    const h = tall.tile.blocks?.length ?? 2;
+    return {
+      topic: `${h}단 블록 건축물 구경`,
+      turns: [
+        { speaker: a, listener: b, text: `저기 (${tall.x}, ${tall.y})에 쌓인 ${h}단짜리 블록 봤어?`, emote: 'admire' },
+        { speaker: b, listener: a, text: h >= 4 ? '봤지! 거의 구름에 닿을 기세로 쌓아 올렸던데?' : '응! 블록을 쌓으니까 진짜 마인크래프트 마을 같아졌어.', emote: 'chat' },
+        { speaker: c, listener: '모두', text: '우리도 블록으로 신기한 걸 하나 더 시도해 볼까?', emote: 'dance' },
+      ],
+    };
+  }
+
   const signs = getPostedSigns(world);
-  if (signs.length > 0 && rng() < 0.22) {
+  if (signs.length > 0 && rng() < 0.2) {
     const sign = pick(signs, rng);
     return {
       topic: '섬의 표지판 이야기',
@@ -720,7 +953,7 @@ function buildConversationScript(
   }
 
   const structures = findTiles(world.board, (t) => Boolean(t.structure));
-  if (structures.length >= 4 && rng() < 0.22) {
+  if (structures.length >= 4 && rng() < 0.2) {
     const sample = pick(structures, rng);
     const sLabel = STRUCTURE_LABELS[sample.tile.structure as Exclude<StructureKind, ''>];
     return {
@@ -1019,10 +1252,13 @@ export function stepResidentAutonomy(
   if (actorIndex === -1) return { next: world, sound: 'none' };
 
   const rng = createRng(hashSeed(`${world.seed}:${world.step}:${residentName}:${now % 100000}`));
-  const nextBoard: TileData[][] = world.board.map((row) => row.map((t) => ({ ...t })));
+  const nextBoard: TileData[][] = world.board.map((row) =>
+    row.map((t) => ({ ...t, blocks: t.blocks ? [...t.blocks] : undefined })),
+  );
   const nextActors: ActorData[] = world.actors.map((a) => ({
     ...a,
     bag: { ...a.bag },
+    project: a.project ? { ...a.project, steps: [...a.project.steps] } : undefined,
     lastSpeech: a.lastSpeech ? { ...a.lastSpeech } : undefined,
   }));
 
@@ -1125,6 +1361,102 @@ export function stepResidentAutonomy(
     };
   }
 
+  // --- PRIORITY 2: Continue an ongoing multi-block building project or goofy voxel experiment! ---
+  if (me.project && options.aiBuildPace !== 'off') {
+    if (me.project.steps.length > 0 && rng() < 0.82) {
+      const nextStep = me.project.steps.shift()!;
+      const targetTile = nextBoard[nextStep.y]?.[nextStep.x];
+      const standOffsetX = nextStep.x > mid ? -0.68 : 0.68;
+      moveActorTo(nextStep.x + standOffsetX, nextStep.y, false);
+      me.facing = Math.atan2(-standOffsetX, 0);
+      me.activity = 'build';
+      me.activityUntil = now + 2600;
+
+      if (targetTile && targetTile.biome !== 'water' && !targetTile.structure) {
+        const stack = targetTile.blocks ? [...targetTile.blocks] : [];
+        if (nextStep.remove && stack.length > 0) {
+          const popped = stack.pop()!;
+          targetTile.blocks = stack.length > 0 ? stack : undefined;
+          description = `[${me.project.title}] (${nextStep.x}, ${nextStep.y})의 ${VOXEL_BLOCK_LABELS[popped]}을 갑자기 부쉈어요!`;
+          setSpeech(me, '음... 각도가 1도 틀어진 것 같아서 다시 부쉈어요!', '모두', me.project.title);
+          logKind = 'dismantle';
+          sound = 'dismantle';
+        } else if (stack.length < MAX_BLOCK_STACK) {
+          targetTile.item = '';
+          stack.push(nextStep.block);
+          targetTile.blocks = stack;
+          targetTile.builtAt = now;
+          me.project.completed += 1;
+          const bLabel = VOXEL_BLOCK_LABELS[nextStep.block];
+          description = `[${me.project.title}] (${nextStep.x}, ${nextStep.y})에 ${bLabel}을 쌓았어요 (${stack.length}단).`;
+          if (me.project.steps.length === 0) {
+            const doneLine =
+              me.project.style === 'weird'
+                ? `짜잔! "${me.project.title}" 완성이에요! 나름 예술이지 않나요?`
+                : `후우, "${me.project.title}" 완성했어요! 꽤 그럴듯한데요?`;
+            setSpeech(me, doneLine, '모두', me.project.title);
+            me.activity = 'dance';
+            me.activityUntil = now + 3200;
+            me.project = undefined;
+            me.lastBuiltAt = now;
+            nextLastAiBuildAt = now;
+          } else if (rng() < 0.45) {
+            const midLine =
+              me.project.style === 'weird'
+                ? pick(
+                    [
+                      '이걸 계속 올리면 구름에 닿을 것 같아요...',
+                      '무슨 모양이 될지는 저도 아직 몰라요!',
+                      '여기에 발광석이나 이끼를 섞으면 전위적이겠죠?',
+                    ],
+                    rng,
+                  )
+                : pick(
+                    [
+                      `${bLabel}을 차곡차곡 올려볼게요!`,
+                      '오, 슬슬 건축물 모양이 나오기 시작하네요.',
+                      '삐뚤어지지 않게 잘 맞춰서 쌓아야지!',
+                    ],
+                    rng,
+                  );
+            setSpeech(me, midLine, '모두', me.project.title);
+          }
+          logKind = 'build';
+          sound = 'build';
+        } else {
+          me.project = undefined;
+          me.lastBuiltAt = now;
+          description = '블록이 충분히 높게 쌓여서 작업을 마쳤어요.';
+          logKind = 'emote';
+        }
+      } else {
+        me.project = undefined;
+        description = '자리가 이미 차 있어서 다른 놀 거리를 찾기로 했어요.';
+        logKind = 'walk';
+      }
+
+      me.lastAction = description;
+      const stepDelay = options.aiBuildPace === 'active' ? 2400 : 4200;
+      me.nextDecisionAt = now + stepDelay + rng() * 1600;
+      pushLog(me.name, description, logKind);
+
+      return {
+        next: {
+          ...world,
+          step: world.step + 1,
+          board: nextBoard,
+          actors: nextActors,
+          lastAiBuildAt: nextLastAiBuildAt,
+          logs: nextLogs,
+          speechHistory: nextSpeech,
+        },
+        sound,
+      };
+    }
+  } else if (me.project && options.aiBuildPace === 'off') {
+    me.project = undefined;
+  }
+
   const onGrid = isOnGrid(me.x, me.y, size);
   const gx = clampGrid(me.x, size);
   const gy = clampGrid(me.y, size);
@@ -1136,6 +1468,7 @@ export function stepResidentAutonomy(
   const hillTiles = findTiles(nextBoard, (t) => t.biome === 'hill' && !t.structure);
   const pondTiles = findTiles(nextBoard, (t) => t.biome === 'water');
   const walkableTiles = findTiles(nextBoard, (t) => t.biome !== 'water');
+  const stackedTiles = findTiles(nextBoard, (t) => (t.blocks?.length ?? 0) > 0);
 
   const peers = nextActors
     .filter((a) => a.name !== me.name)
@@ -1154,6 +1487,8 @@ export function stepResidentAutonomy(
     | 'visit_pier_fish'
     | 'pickup_item'
     | 'forage_shore'
+    | 'start_block_project'
+    | 'tinker_random_block'
     | 'build_thoughtful'
     | 'sit_bench'
     | 'warm_campfire'
@@ -1163,40 +1498,48 @@ export function stepResidentAutonomy(
     | 'monologue';
 
   const desires: Array<{ kind: DesireKind; weight: number }> = [
-    { kind: 'roam_open_world', weight: 2.8 },
-    { kind: 'roam_beach', weight: 1.45 },
-    { kind: 'visit_pier_fish', weight: 1.1 },
-    { kind: 'dance_joy', weight: me.mood === '신남' ? 1.85 : 0.75 },
-    { kind: 'monologue', weight: 0.75 },
+    { kind: 'roam_open_world', weight: 2.5 },
+    { kind: 'roam_beach', weight: 1.35 },
+    { kind: 'visit_pier_fish', weight: 1.05 },
+    { kind: 'dance_joy', weight: me.mood === '신남' ? 1.8 : 0.7 },
+    { kind: 'monologue', weight: 0.7 },
   ];
 
   if (hillTiles.length > 0) {
-    desires.push({ kind: 'explore_hill', weight: 1.35 });
+    desires.push({ kind: 'explore_hill', weight: 1.25 });
   }
   if (pondTiles.length > 0) {
-    desires.push({ kind: 'visit_pond', weight: 1.05 });
+    desires.push({ kind: 'visit_pond', weight: 0.95 });
   }
   if (items.length > 0 && me.bag.wood + me.bag.stone < 5) {
-    desires.push({ kind: 'pickup_item', weight: 1.8 });
+    desires.push({ kind: 'pickup_item', weight: 1.6 });
   }
   if (me.bag.wood + me.bag.stone < 2) {
-    desires.push({ kind: 'forage_shore', weight: 1.35 });
+    desires.push({ kind: 'forage_shore', weight: 1.2 });
   }
-  if (allowedToBuild && (options.aiBuildPace === 'active' || hasAnyMaterial)) {
-    const paceWeight = options.aiBuildPace === 'active' ? 1.85 : 0.82;
-    const moodBoost = me.mood === '창작욕' ? 1.3 : 1.0;
-    desires.push({ kind: 'build_thoughtful', weight: paceWeight * moodBoost });
+  if (allowedToBuild) {
+    // Residents love trying Minecraft-style voxel block projects (both serious architecture & weird experiments!)
+    const projWeight = options.aiBuildPace === 'active' ? 2.6 : 1.55;
+    desires.push({ kind: 'start_block_project', weight: projWeight });
+    if (stackedTiles.length > 0) {
+      desires.push({ kind: 'tinker_random_block', weight: options.aiBuildPace === 'active' ? 1.0 : 0.65 });
+    }
+    if (options.aiBuildPace === 'active' || hasAnyMaterial) {
+      const paceWeight = options.aiBuildPace === 'active' ? 1.3 : 0.6;
+      const moodBoost = me.mood === '창작욕' ? 1.3 : 1.0;
+      desires.push({ kind: 'build_thoughtful', weight: paceWeight * moodBoost });
+    }
   }
   if (benches.length > 0) {
-    desires.push({ kind: 'sit_bench', weight: me.mood === '여유' || me.mood === '평온' ? 2.0 : 1.15 });
+    desires.push({ kind: 'sit_bench', weight: me.mood === '여유' || me.mood === '평온' ? 1.9 : 1.1 });
   }
   if (campfires.length > 0) {
-    desires.push({ kind: 'warm_campfire', weight: 1.6 });
+    desires.push({ kind: 'warm_campfire', weight: 1.5 });
   }
   if (nearestPeer && !world.activeConversation) {
     desires.push({ kind: 'chat_neighbor', weight: nearestPeer.dist < 5.0 ? 3.2 : 1.8 });
     if (me.bag.wood + me.bag.stone >= 3) {
-      desires.push({ kind: 'gift_neighbor', weight: 0.75 });
+      desires.push({ kind: 'gift_neighbor', weight: 0.7 });
     }
   }
 
@@ -1336,6 +1679,69 @@ export function stepResidentAutonomy(
     description = `해변에서 ${MATERIAL_LABELS[found]} +1을 채집했어요.`;
     logKind = 'take';
     sound = 'take';
+  } else if (chosen === 'start_block_project' && allowedToBuild) {
+    const proj = createBlockProjectForResident(world, me, rng);
+    if (proj && proj.steps.length > 0) {
+      const firstStep = proj.steps.shift()!;
+      const tile = nextBoard[firstStep.y][firstStep.x];
+      const stack = tile.blocks ? [...tile.blocks] : [];
+      tile.item = '';
+      stack.push(firstStep.block);
+      tile.blocks = stack;
+      tile.builtAt = now;
+      proj.completed = 1;
+      me.project = proj;
+      nextLastAiBuildAt = now;
+
+      const standOffsetX = firstStep.x > mid ? -0.68 : 0.68;
+      moveActorTo(firstStep.x + standOffsetX, firstStep.y, false);
+      me.facing = Math.atan2(-standOffsetX, 0);
+      me.activity = 'build';
+      me.activityUntil = now + 2600;
+      me.mood = proj.style === 'weird' ? '신남' : '창작욕';
+
+      const introLine =
+        proj.style === 'weird'
+          ? `문득 영감이 떠올랐어요! "${proj.title}" 한번 해볼래요!`
+          : `좋아, 여기에 블록으로 "${proj.title}"을 시작해 볼게요!`;
+      setSpeech(me, introLine, '모두', proj.title);
+      description = `[${proj.title}] (${firstStep.x}, ${firstStep.y})에 첫 ${VOXEL_BLOCK_LABELS[firstStep.block]}을 놓았어요.`;
+      logKind = 'build';
+      sound = 'build';
+    } else {
+      me.activity = 'admire';
+      description = '블록을 쌓을 만한 멋진 빈터를 찾으며 산책했어요.';
+      logKind = 'walk';
+    }
+  } else if (chosen === 'tinker_random_block' && stackedTiles.length > 0) {
+    // Either photobomb an existing block stack with a funny extra block, OR pop a block off to remodel!
+    const target = pick(stackedTiles, rng);
+    const stack = target.tile.blocks ? [...target.tile.blocks] : [];
+    const standOffsetX = target.x > mid ? -0.68 : 0.68;
+    moveActorTo(target.x + standOffsetX, target.y, false);
+    me.facing = Math.atan2(-standOffsetX, 0);
+    me.activity = 'build';
+    me.activityUntil = now + 2400;
+    me.lastBuiltAt = now;
+    nextLastAiBuildAt = now;
+
+    if (stack.length >= 4 || (stack.length > 0 && rng() < 0.42)) {
+      const removed = stack.pop()!;
+      nextBoard[target.y][target.x].blocks = stack.length > 0 ? stack : undefined;
+      setSpeech(me, '여기 블록 하나는 살짝 빼두는 게 더 균형 맞을 것 같아요!', '모두', '블록 장난');
+      description = `(${target.x}, ${target.y})의 맨 위 ${VOXEL_BLOCK_LABELS[removed]}을 슬쩍 떼어냈어요.`;
+      logKind = 'dismantle';
+      sound = 'dismantle';
+    } else {
+      const sillyBlock: VoxelBlockKind = pick(['moss', 'glow', 'brick', 'oak'], rng);
+      stack.push(sillyBlock);
+      nextBoard[target.y][target.x].blocks = stack;
+      nextBoard[target.y][target.x].builtAt = now;
+      setSpeech(me, `남의 블록 위에 ${VOXEL_BLOCK_LABELS[sillyBlock]} 하나만 슬쩍 얹어볼까요~ 헤헤!`, '모두', '블록 장난');
+      description = `(${target.x}, ${target.y}) 블록 위에 ${VOXEL_BLOCK_LABELS[sillyBlock]}을 뜬금없이 얹었어요 (${stack.length}단).`;
+      logKind = 'build';
+      sound = 'build';
+    }
   } else if (chosen === 'build_thoughtful' && allowedToBuild) {
     const allStructs: Exclude<StructureKind, ''>[] = [
       'path',
@@ -1642,9 +2048,11 @@ export function applyUserToolOnTile(
     return { next: world, changed: false, sound: 'none' };
   }
 
-  const nextBoard: TileData[][] = world.board.map((row) => row.map((t) => ({ ...t })));
+  const nextBoard: TileData[][] = world.board.map((row) =>
+    row.map((t) => ({ ...t, blocks: t.blocks ? [...t.blocks] : undefined })),
+  );
   const tile = nextBoard[y][x];
-  // Don't place structures directly underwater (allow building bridges/paths only or dry land)
+  // Don't place structures directly underwater (allow building paths or voxel blocks on dry land)
   if (tile.biome === 'water' && tool !== 'erase' && tool !== 'path') {
     return { next: world, changed: false, sound: 'none' };
   }
@@ -1655,16 +2063,44 @@ export function applyUserToolOnTile(
   let sound: 'build' | 'dismantle' | 'take' | 'none' = 'build';
 
   if (tool === 'erase') {
-    if (!tile.structure && !tile.item) {
+    if (tile.blocks && tile.blocks.length > 0) {
+      const removed = tile.blocks.pop()!;
+      if (tile.blocks.length === 0) tile.blocks = undefined;
+      description = `(${x}, ${y})의 맨 위 ${VOXEL_BLOCK_LABELS[removed]}을 철거했어요.`;
+      sound = 'dismantle';
+    } else if (tile.structure || tile.item) {
+      tile.structure = '';
+      tile.item = '';
+      tile.text = '';
+      description = `(${x}, ${y}) 타일을 깨끗이 비웠어요.`;
+      sound = 'dismantle';
+    } else {
+      return { next: world, changed: false, sound: 'none' };
+    }
+  } else if (
+    tool === 'block_oak' ||
+    tool === 'block_cobble' ||
+    tool === 'block_moss' ||
+    tool === 'block_brick' ||
+    tool === 'block_glow'
+  ) {
+    const blockKind = tool.slice(6) as VoxelBlockKind;
+    const stack = tile.blocks ? [...tile.blocks] : [];
+    if (stack.length >= MAX_BLOCK_STACK) {
       return { next: world, changed: false, sound: 'none' };
     }
     tile.structure = '';
     tile.item = '';
     tile.text = '';
-    description = `(${x}, ${y}) 타일을 깨끗이 비웠어요.`;
-    sound = 'dismantle';
+    stack.push(blockKind);
+    tile.blocks = stack;
+    tile.builtAt = now;
+    label = VOXEL_BLOCK_LABELS[blockKind];
+    description = `(${x}, ${y})에 ${label}을 쌓았어요 (${stack.length}단).`;
+    sound = 'build';
   } else if (tool === 'wood' || tool === 'stone') {
     tile.structure = '';
+    tile.blocks = undefined;
     tile.text = '';
     tile.item = tool;
     tile.builtAt = now;
@@ -1673,6 +2109,7 @@ export function applyUserToolOnTile(
     sound = 'take';
   } else {
     tile.item = '';
+    tile.blocks = undefined;
     tile.structure = tool;
     tile.builtAt = now;
     tile.variant = Math.random();
