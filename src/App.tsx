@@ -1,247 +1,262 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, PartyPopper, RefreshCw } from 'lucide-react';
-import type {
-  AiBuildPace,
-  AutonomyLevel,
-  BuildTool,
-  CameraPreset,
-  IslandWorldState,
-  ResidentName,
-  SelectedTarget,
-  TimeOfDay,
-} from './types/sandbox';
-import {
-  applyUserToolOnTile,
-  commandResidentSay,
-  createInitialWorld,
-  giftMaterialsToResident,
-  RESIDENT_NAMES,
-  startAiConversation,
-  stepResidentAutonomy,
-  tickFreeAutonomousWorld,
-  triggerGroupFestival,
-  updateSignText,
-} from './sim/sandboxEngine';
+import type { AiBuildPace, AutonomyLevel, BuildTool, CameraPreset, IslandWorldState, ResidentName, SelectedTarget, TimeOfDay } from './types/sandbox';
+import type { AiRuntimeStatus, AiSettings, AiTrace } from './types/ai';
+import { applyUserToolOnTile, createInitialWorld, giftMaterialsToResident, RESIDENT_NAMES, updateSignText } from './sim/sandboxEngine';
+import { ResidentAgentRunner } from './ai/residentAgent';
+import { DEFAULT_OLLAMA_ENDPOINT, DEFAULT_OLLAMA_MODEL } from './ai/ollamaClient';
+import { LEGACY_WORLD_STORAGE_KEY, restoreSavedWorld, WORLD_STORAGE_KEY } from './ai/worldStorage';
 import { SandboxCanvas } from './components/SandboxCanvas';
 import { ControlDock } from './components/ControlDock';
 import { sandboxAudio } from './utils/audio';
 
-const STORAGE_KEY = 'little-island-3d-sandbox-v3';
+const SETTINGS_STORAGE_KEY = 'little-island-ollama-settings-v1';
 
 function loadSavedWorld(): IslandWorldState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as IslandWorldState;
-      if (
-        parsed &&
-        typeof parsed.seed === 'number' &&
-        Array.isArray(parsed.board) &&
-        Array.isArray(parsed.actors) &&
-        (parsed.size === 12 || parsed.size === 16 || parsed.size === 24) &&
-        parsed.board[0]?.[0]?.biome &&
-        typeof parsed.board[0][0].elevation === 'number' &&
-        parsed.actors.every(
-          (a) =>
-            typeof a.x === 'number' &&
-            typeof a.y === 'number' &&
-            typeof a.activity === 'string' &&
-            typeof a.mood === 'string',
-        )
-      ) {
-        const now = Date.now();
-        return {
-          ...parsed,
-          activeConversation: undefined,
-          actors: parsed.actors.map((a, idx) => ({
-            ...a,
-            nextDecisionAt: now + 700 + idx * 650,
-          })),
-        };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
+    const raw = localStorage.getItem(WORLD_STORAGE_KEY);
+    const legacy = raw ? null : localStorage.getItem(LEGACY_WORLD_STORAGE_KEY);
+    const restored = restoreSavedWorld(raw ?? legacy ?? '', !raw);
+    if (restored) return restored;
+  } catch { /* Storage is optional; inference never depends on it. */ }
   return createInitialWorld(42, 16);
 }
 
+function loadAiSettings(): AiSettings {
+  const defaults = { model: DEFAULT_OLLAMA_MODEL, endpoint: DEFAULT_OLLAMA_ENDPOINT, timeoutMs: 60_000 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? 'null') as AiSettings | null;
+    if (saved && typeof saved.model === 'string' && saved.model.trim() &&
+      typeof saved.endpoint === 'string' && saved.endpoint.trim() &&
+      Number.isFinite(saved.timeoutMs) && saved.timeoutMs >= 5000 && saved.timeoutMs <= 180_000) return saved;
+  } catch { /* Use local defaults. */ }
+  return defaults;
+}
+
+interface QueuedRequest { resident: ResidentName; instruction?: string }
+
 export default function App() {
-  const [world, setWorld] = useState<IslandWorldState>(() => loadSavedWorld());
-  const [isPlaying, setIsPlaying] = useState<boolean>(true);
-  const [speed, setSpeed] = useState<number>(1);
+  const [world, setWorld] = useState<IslandWorldState>(loadSavedWorld);
+  const worldRef = useRef(world);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const playingRef = useRef(false);
+  const [speed, setSpeed] = useState(1);
   const [autonomy, setAutonomy] = useState<AutonomyLevel>('free');
   const [aiBuildPace, setAiBuildPace] = useState<AiBuildPace>('relaxed');
+  const [aiSettings, setAiSettings] = useState<AiSettings>(loadAiSettings);
+  const [aiStatus, setAiStatus] = useState<AiRuntimeStatus>({ phase: 'stopped', completed: 0 });
+  const [aiTraces, setAiTraces] = useState<AiTrace[]>([]);
   const [activeTool, setActiveTool] = useState<BuildTool>('inspect');
-  const [customSignText, setCustomSignText] = useState<string>('평온한 작은 섬');
+  const [customSignText, setCustomSignText] = useState('평온한 작은 섬');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [followResident, setFollowResident] = useState<ResidentName>('Nori');
-  const [cameraTrigger, setCameraTrigger] = useState<number>(0);
-  const [audioEnabled, setAudioEnabled] = useState<boolean>(false);
-  const [showLabels, setShowLabels] = useState<boolean>(true);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  const [cameraTrigger, setCameraTrigger] = useState(0);
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [hoveredTile, setHoveredTile] = useState<{ x: number; y: number } | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<SelectedTarget | null>(null);
+  const controls = useRef({ speed, autonomy, aiBuildPace, aiSettings, timeOfDay });
+  controls.current = { speed, autonomy, aiBuildPace, aiSettings, timeOfDay };
+  const queue = useRef<QueuedRequest[]>([]);
+  const [queuedRequestCount, setQueuedRequestCount] = useState(0);
+  const updateQueue = useCallback((requests: QueuedRequest[]) => {
+    queue.current = requests;
+    setQueuedRequestCount(requests.length);
+  }, []);
+  const nextResident = useRef(0);
+  const nextAt = useRef(0);
 
-  // Persist custom 3D sandbox world to localStorage
+  // All writes update the synchronous ref first so an arriving response sees current state.
+  const commitWorld = useCallback((next: IslandWorldState) => {
+    worldRef.current = next;
+    setWorld(next);
+  }, []);
+  const [runner] = useState(() => new ResidentAgentRunner({
+    getWorld: () => worldRef.current,
+    setWorld: commitWorld,
+    onTrace: (trace) => setAiTraces((previous) => {
+      const exists = previous.some((entry) => entry.id === trace.id);
+      return (exists ? previous.map((entry) => entry.id === trace.id ? trace : entry) : [...previous, trace]).slice(-100);
+    }),
+    onStatus: setAiStatus,
+    onSound: (sound) => sandboxAudio.play(sound),
+  }));
+
+  const stop = useCallback(() => {
+    playingRef.current = false;
+    setIsPlaying(false);
+    updateQueue([]);
+    runner.cancel();
+  }, [runner, updateQueue]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (playingRef.current || runner.busy || queue.current.length > 0) { stop(); return; }
+    playingRef.current = true;
+    setIsPlaying(true);
+    nextAt.current = 0;
+  }, [runner, stop]);
+
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(world));
-    } catch {
-      // ignore quota errors
-    }
+    try { localStorage.setItem(WORLD_STORAGE_KEY, JSON.stringify(world)); } catch { /* Ignore quota errors. */ }
   }, [world]);
-
-  // Smooth asynchronous autonomous simulation & multi-turn conversation tick
   useEffect(() => {
-    if (!isPlaying) return;
-    const id = window.setInterval(() => {
-      setWorld((prev) => {
-        const { next, changed, sound } = tickFreeAutonomousWorld(prev, {
-          autonomy,
-          aiBuildPace,
-          speed,
-        });
-        if (changed && sound !== 'none') {
-          sandboxAudio.play(sound);
-        }
-        return changed ? next : prev;
+    try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(aiSettings)); } catch { /* Optional. */ }
+  }, [aiSettings]);
+
+  useEffect(() => {
+    let disposed = false;
+    const pump = async () => {
+      if (disposed || runner.busy || Date.now() < nextAt.current) return;
+      const task = queue.current.shift() ?? (playingRef.current
+        ? { resident: RESIDENT_NAMES[nextResident.current++ % RESIDENT_NAMES.length] }
+        : undefined);
+      if (!task) return;
+      setQueuedRequestCount(queue.current.length);
+      const current = controls.current;
+      const outcome = await runner.run(task.resident, current.aiSettings, {
+        aiBuildPace: current.aiBuildPace, speed: current.speed,
+        timeOfDay: current.timeOfDay, instruction: task.instruction,
       });
-    }, 280);
-    return () => window.clearInterval(id);
-  }, [isPlaying, autonomy, aiBuildPace, speed]);
-
-  // Keyboard shortcuts (H: toggle HUD, Space: play/pause, Escape: inspect mode)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (disposed || outcome === 'cancelled') return;
+      if (outcome === 'error') {
+        // A failed connection stops the entire swarm. Only an explicit user retry restarts it.
+        playingRef.current = false;
+        setIsPlaying(false);
+        updateQueue([]);
         return;
       }
-      if (e.key === 'h' || e.key === 'H') {
-        setDockCollapsed((c) => !c);
-      } else if (e.key === ' ') {
-        e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.key === 'Escape') {
-        setActiveTool('inspect');
-        setSelectedTarget(null);
-      }
+      const pace = controls.current;
+      const delay = pace.autonomy === 'calm' ? 5000 : pace.autonomy === 'lively' ? 1500 : 3000;
+      nextAt.current = Date.now() + Math.max(500, delay / pace.speed);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    const timer = window.setInterval(() => { void pump(); }, 200);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      runner.cancel('화면을 닫아 진행 중인 요청을 취소했습니다.');
+    };
+  }, [runner, updateQueue]);
+
+  const invalidate = useCallback((reason: string) => {
+    updateQueue([]);
+    runner.cancel(reason);
+    nextAt.current = 0;
+  }, [runner, updateQueue]);
+
+  const recordInstruction = useCallback((description: string) => {
+    const current = worldRef.current;
+    commitWorld({ ...current, logs: [...current.logs.slice(-139), {
+      id: (current.logs.at(-1)?.id ?? 0) + 1, step: current.step,
+      agent: '자유 건축', kind: 'user', source: 'user', description,
+    }] });
+  }, [commitWorld]);
 
   const handleStepOnce = useCallback(() => {
-    setWorld((prev) => {
-      if (prev.activeConversation) {
-        const { next, sound } = tickFreeAutonomousWorld(prev, {
-          autonomy,
-          aiBuildPace,
-          speed,
-          now: prev.activeConversation.nextTurnAt + 10,
-        });
-        sandboxAudio.play(sound);
-        return next;
-      }
-      const nextResident = RESIDENT_NAMES[prev.step % RESIDENT_NAMES.length];
-      const { next, sound } = stepResidentAutonomy(prev, nextResident, {
-        autonomy,
-        aiBuildPace,
-        speed,
-      });
-      sandboxAudio.play(sound);
-      return next;
-    });
-  }, [autonomy, aiBuildPace, speed]);
+    if (runner.busy) return;
+    updateQueue([...queue.current, { resident: RESIDENT_NAMES[nextResident.current++ % RESIDENT_NAMES.length] }]);
+    nextAt.current = 0;
+  }, [runner, updateQueue]);
 
-  const handleStartConversation = useCallback(
-    (topic?: string) => {
-      setWorld((prev) => startAiConversation(prev, topic, { speed }));
-      sandboxAudio.play('say');
-    },
-    [speed],
-  );
+  const handleStartConversation = useCallback((topic?: string) => {
+    invalidate('새 대화 요청으로 이전 추론을 취소했습니다.');
+    const subject = topic?.trim().slice(0, 80) || '이 섬에서 지금 하고 싶은 일';
+    recordInstruction(`주민들에게 대화 요청: ${subject}`);
+    // Schedule speakers only. Every turn is generated after observing earlier actual replies.
+    updateQueue(Array.from({ length: 2 }, () => RESIDENT_NAMES.map((resident) => ({
+      resident,
+      instruction: `Discuss this user topic with the other residents: ${subject}. Choose say, reply to the latest actual speech, and write your own short Korean sentence.`,
+    }))).flat());
+  }, [invalidate, recordInstruction, updateQueue]);
 
   const handleTriggerFestival = useCallback(() => {
-    setWorld((prev) => triggerGroupFestival(prev));
-    sandboxAudio.play('say');
-  }, []);
+    handleStartConversation('함께 축제를 열고 싶어요. 어디서 무엇을 할지 이야기해 주세요.');
+  }, [handleStartConversation]);
 
   const handleNewIsland = useCallback((seed: number, size: number) => {
-    setWorld(createInitialWorld(seed, size));
+    stop();
+    runner.reset();
+    commitWorld(createInitialWorld(seed, size));
+    nextResident.current = 0;
     setSelectedTarget(null);
     setCameraPreset('overview');
-    setCameraTrigger((t) => t + 1);
-  }, []);
+    setCameraTrigger((value) => value + 1);
+  }, [commitWorld, runner, stop]);
 
   const handleRandomNewIsland = useCallback(() => {
-    const nextSeed = Math.floor(Math.random() * 9000) + 100;
-    handleNewIsland(nextSeed, world.size);
-  }, [handleNewIsland, world.size]);
+    handleNewIsland(Math.floor(Math.random() * 9000) + 100, worldRef.current.size);
+  }, [handleNewIsland]);
 
-  const handleTileClick = useCallback(
-    (x: number, y: number) => {
-      if (activeTool === 'inspect') {
-        setSelectedTarget({ kind: 'tile', x, y });
-        return;
-      }
-      setWorld((prev) => {
-        const { next, changed, sound } = applyUserToolOnTile(prev, x, y, activeTool, customSignText);
-        if (changed) {
-          sandboxAudio.play(sound);
-        }
-        return next;
-      });
-      setSelectedTarget({ kind: 'tile', x, y });
-    },
-    [activeTool, customSignText],
-  );
+  const handleTileClick = useCallback((x: number, y: number) => {
+    if (activeTool === 'inspect') { setSelectedTarget({ kind: 'tile', x, y }); return; }
+    invalidate('사용자가 지형을 수정하여 이전 관찰을 취소했습니다.');
+    const result = applyUserToolOnTile(worldRef.current, x, y, activeTool, customSignText);
+    if (result.changed) { commitWorld(result.next); sandboxAudio.play(result.sound); }
+    setSelectedTarget({ kind: 'tile', x, y });
+  }, [activeTool, customSignText, commitWorld, invalidate]);
 
-  const handleResidentClick = useCallback(
-    (name: ResidentName, x: number, y: number) => {
-      if (activeTool !== 'inspect') {
-        handleTileClick(x, y);
-        return;
-      }
-      setSelectedTarget({ kind: 'resident', x, y, residentName: name });
-      sandboxAudio.play('say');
-    },
-    [activeTool, handleTileClick],
-  );
+  const handleResidentClick = useCallback((name: ResidentName, x: number, y: number) => {
+    if (activeTool !== 'inspect') { handleTileClick(x, y); return; }
+    setSelectedTarget({ kind: 'resident', x, y, residentName: name });
+  }, [activeTool, handleTileClick]);
 
   const handleSelectCamera = useCallback((preset: CameraPreset, resident?: ResidentName) => {
     setCameraPreset(preset);
-    if (resident) {
-      setFollowResident(resident);
-    }
-    setCameraTrigger((t) => t + 1);
+    if (resident) setFollowResident(resident);
+    setCameraTrigger((value) => value + 1);
   }, []);
 
   const handleToggleAudio = useCallback(() => {
-    setAudioEnabled((prev) => {
-      const next = !prev;
-      sandboxAudio.setEnabled(next);
-      if (next) sandboxAudio.play('say');
-      return next;
-    });
+    setAudioEnabled((previous) => { sandboxAudio.setEnabled(!previous); return !previous; });
   }, []);
 
   const handleUpdateSign = useCallback((x: number, y: number, text: string) => {
-    setWorld((prev) => updateSignText(prev, x, y, text));
+    invalidate('사용자가 표지판을 수정했습니다.');
+    commitWorld(updateSignText(worldRef.current, x, y, text));
     sandboxAudio.play('build');
-  }, []);
+  }, [commitWorld, invalidate]);
 
   const handleResidentSay = useCallback((name: ResidentName, text: string) => {
-    setWorld((prev) => commandResidentSay(prev, name, text));
-    sandboxAudio.play('say');
-  }, []);
+    const instruction = text.trim().slice(0, 160);
+    if (!instruction) return;
+    invalidate('주민에게 새 요청을 전달했습니다.');
+    recordInstruction(`${name}에게 요청: ${instruction}`);
+    updateQueue([{ resident: name, instruction }]);
+  }, [invalidate, recordInstruction, updateQueue]);
 
   const handleGiftResident = useCallback((name: ResidentName) => {
-    setWorld((prev) => giftMaterialsToResident(prev, name));
+    invalidate('사용자가 재료를 선물했습니다.');
+    commitWorld(giftMaterialsToResident(worldRef.current, name));
     sandboxAudio.play('take');
-  }, []);
+  }, [commitWorld, invalidate]);
+
+  const handleChangeAiSettings = useCallback((settings: AiSettings) => {
+    stop();
+    setAiSettings(settings);
+  }, [stop]);
+
+  const handleChangeBuildPace = useCallback((pace: AiBuildPace) => {
+    invalidate('건축 제한이 변경되어 이전 요청을 취소했습니다.');
+    setAiBuildPace(pace);
+  }, [invalidate]);
+
+  const handleChangeTimeOfDay = useCallback((time: TimeOfDay) => {
+    invalidate('세계의 시간대가 변경되었습니다.');
+    setTimeOfDay(time);
+  }, [invalidate]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      if (event.key.toLowerCase() === 'h') setDockCollapsed((value) => !value);
+      else if (event.key === ' ') { event.preventDefault(); handleTogglePlay(); }
+      else if (event.key === 'Escape') { setActiveTool('inspect'); setSelectedTarget(null); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleTogglePlay]);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0e1514]">
@@ -268,7 +283,7 @@ export default function App() {
             className="inline-flex items-center gap-1.5 text-[#d7e8e0] hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
             <PartyPopper className="w-3.5 h-3.5 text-[#f4c977]" />
-            <span>즉흥 축제</span>
+            <span>축제 제안</span>
           </button>
         </nav>
 
@@ -315,17 +330,22 @@ export default function App() {
           collapsed={dockCollapsed}
           hoveredTile={hoveredTile}
           selectedTarget={selectedTarget}
-          onTogglePlay={() => setIsPlaying((p) => !p)}
+          queuedRequestCount={queuedRequestCount}
+          aiSettings={aiSettings}
+          aiStatus={aiStatus}
+          aiTraces={aiTraces}
+          onChangeAiSettings={handleChangeAiSettings}
+          onTogglePlay={handleTogglePlay}
           onStepOnce={handleStepOnce}
           onChangeSpeed={setSpeed}
           onChangeAutonomy={setAutonomy}
-          onChangeAiBuildPace={setAiBuildPace}
+          onChangeAiBuildPace={handleChangeBuildPace}
           onTriggerFestival={handleTriggerFestival}
           onStartConversation={handleStartConversation}
           onNewIsland={handleNewIsland}
           onSelectTool={setActiveTool}
           onChangeCustomSignText={setCustomSignText}
-          onChangeTimeOfDay={setTimeOfDay}
+          onChangeTimeOfDay={handleChangeTimeOfDay}
           onSelectCamera={handleSelectCamera}
           onToggleAudio={handleToggleAudio}
           onToggleLabels={() => setShowLabels((v) => !v)}
