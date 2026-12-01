@@ -96,6 +96,10 @@ export interface BlockProject {
 
 export interface ActorData {
   name: ResidentName;
+  /** Model-authored private memory; never shared with other residents. */
+  memory?: string[];
+  /** Last execution outcome is returned to this resident in its next observation. */
+  lastFeedback?: string;
   /** Continuous coordinates in grid space (can step outside 0..size-1 onto the surrounding beach & pier) */
   x: number;
   y: number;
@@ -129,6 +133,8 @@ export interface LogEntry {
   step: number;
   agent: ResidentName | '자유 건축';
   description: string;
+  source?: 'model' | 'user';
+  requestId?: string;
   kind:
     | 'walk'
     | 'take'
@@ -164,6 +170,8 @@ export interface ActiveConversation {
 }
 
 export interface ChatMessage {
+  source?: 'model';
+  requestId?: string;
   id: number;
   conversationId: number;
   topic: string;

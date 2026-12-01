@@ -37,7 +37,12 @@ import {
   Cuboid,
   Boxes,
   Lightbulb,
+  Cpu,
+  LoaderCircle,
+  CircleAlert,
 } from 'lucide-react';
+import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai';
+import { AiPanel } from './AiPanel';
 import type {
   AiBuildPace,
   AutonomyLevel,
@@ -59,7 +64,7 @@ import {
   WORLD_SIZES,
 } from '../sim/sandboxEngine';
 
-type DockTab = 'observe' | 'chat' | 'build' | 'world' | 'log';
+type DockTab = 'observe' | 'chat' | 'build' | 'world' | 'log' | 'ai';
 
 interface ControlDockProps {
   world: IslandWorldState;
@@ -77,6 +82,11 @@ interface ControlDockProps {
   collapsed: boolean;
   hoveredTile: { x: number; y: number } | null;
   selectedTarget: SelectedTarget | null;
+  aiSettings: AiSettings;
+  aiStatus: AiRuntimeStatus;
+  aiTraces: AiTrace[];
+  queuedRequestCount: number;
+  onChangeAiSettings: (settings: AiSettings) => void;
   onTogglePlay: () => void;
   onStepOnce: () => void;
   onChangeSpeed: (speed: number) => void;
@@ -165,6 +175,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   collapsed,
   hoveredTile,
   selectedTarget,
+  aiSettings,
+  aiStatus,
+  aiTraces,
+  queuedRequestCount,
+  onChangeAiSettings,
   onTogglePlay,
   onStepOnce,
   onChangeSpeed,
@@ -193,6 +208,22 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const signs = getPostedSigns(world);
+  const aiBusy = aiStatus.phase === 'thinking';
+  const aiFailed = aiStatus.phase === 'error';
+  const canStop = isPlaying || aiBusy || queuedRequestCount > 0;
+  const statusLabel = aiBusy
+    ? `${aiStatus.resident ?? '주민'} · 모델 응답 대기`
+    : aiFailed
+      ? '모델 요청 실패 · 자동 판단 정지'
+      : queuedRequestCount > 0
+        ? `사용자 요청 ${queuedRequestCount}건 대기 · 자동 관찰 ${isPlaying ? '켬' : '끔'}`
+      : isPlaying
+        ? '다음 모델 요청 대기'
+        : '자동 판단 정지';
+
+  useEffect(() => {
+    setSeedDraft(String(world.seed));
+  }, [world.seed]);
 
   // Auto-scroll live AI conversation feed to the latest message when open
   useEffect(() => {
@@ -252,9 +283,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] text-[#9eb5aa] truncate">
-                    {selectedResident.project
-                      ? `${selectedResident.project.style === 'weird' ? '엉뚱 실험 중' : '건축 시도 중'} · ${selectedResident.project.title} (${selectedResident.project.completed}/${selectedResident.project.total})`
-                      : RESIDENT_META[selectedResident.name].trait}
+                    {RESIDENT_META[selectedResident.name].trait} · 기억 {selectedResident.memory?.length ?? 0}개
                   </div>
                 </div>
               </div>
@@ -269,8 +298,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                       setSayDraft('');
                     }
                   }}
-                  placeholder={`${selectedResident.name}에게 말 시키기...`}
-                  maxLength={64}
+                  placeholder={`${selectedResident.name}에게 요청하기...`}
+                  title="입력한 요청을 모델에 전달합니다. 주민의 답변과 행동은 모델이 결정합니다."
+                  maxLength={160}
                   className="w-40 sm:w-48 rounded-lg bg-[#0d1412] border border-white/14 px-2.5 py-1.5 text-xs text-white placeholder:text-[#6f857a] focus:outline-none focus:border-[#53b88d]"
                 />
                 <button
@@ -283,7 +313,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg bg-[#286752] hover:bg-[#317c63] px-2.5 py-1.5 font-medium text-white transition-colors whitespace-nowrap shrink-0"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  말하기
+                  요청하기
                 </button>
                 <button
                   type="button"
@@ -374,6 +404,26 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         </div>
       )}
 
+      <div
+        className={`pointer-events-auto mb-2 w-full rounded-xl border px-3.5 py-2 shadow-lg ${aiFailed ? 'border-[#b95e53]/60 bg-[#341e1b]/95' : 'border-white/12 bg-[#131c1a]/95'}`}
+        role={aiFailed ? 'alert' : 'status'}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[#cce3d6]">
+            {aiBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[#f4c977]" /> : aiFailed ? <CircleAlert className="h-3.5 w-3.5 text-[#ffaca1]" /> : <Cpu className="h-3.5 w-3.5 text-[#87bea3]" />}
+            <span className={`font-semibold ${aiFailed ? 'text-[#ffb9ac]' : ''}`}>{statusLabel}</span>
+            <span className="max-w-[220px] truncate font-mono text-[11px] text-[#9cb7a8]" title={aiSettings.model}>{aiSettings.model}</span>
+            <span className="text-[11px] text-[#9cb7a8]">현재 섬 처리 완료 {aiStatus.completed}회</span>
+            {aiBusy && queuedRequestCount > 0 && <span className="text-[11px] text-[#b9c9ad]">다음 요청 {queuedRequestCount}건</span>}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {aiFailed && !canStop && <button type="button" onClick={onTogglePlay} className="rounded-lg bg-[#6f3a2f] px-2.5 py-1 font-medium text-[#ffe0d3] hover:bg-[#894737]">관찰 재시작</button>}
+            <button type="button" onClick={() => { setTab('ai'); if (collapsed) onToggleCollapsed(); }} className="rounded-lg bg-white/5 px-2.5 py-1 text-[#d4e8dc] hover:bg-white/10">모델 · 로그</button>
+          </div>
+        </div>
+        {aiFailed && aiStatus.error && <p className="mt-1.5 max-h-16 overflow-y-auto break-words text-[11px] leading-relaxed text-[#ecc2b9]">{aiStatus.error}</p>}
+      </div>
+
       {/* Collapse / Expand Handle (Zen Mode — keyboard shortcut H) */}
       <button
         type="button"
@@ -404,11 +454,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       >
         {/* Top Row: Segmented Tabs + Clean Unboxed Metadata */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-2.5 pb-2 border-b border-white/8">
-          <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6 overflow-x-auto">
+          <div className="flex max-w-full items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6 overflow-x-auto">
             {(
               [
                 { id: 'observe', label: '자율 관찰', icon: Eye },
                 { id: 'chat', label: `AI 대화 (${world.speechHistory.length})`, icon: MessageCircle },
+                { id: 'ai', label: '모델 · 로그', icon: Cpu },
                 { id: 'build', label: '자유 건축', icon: Hammer },
                 { id: 'world', label: '환경 · 시점', icon: Camera },
                 { id: 'log', label: `기록 (${world.logs.length})`, icon: ScrollText },
@@ -459,7 +510,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
         </div>
 
         {/* Active Tab Content */}
-        <div className="px-4 py-3">
+        <div className="max-h-[48vh] overflow-y-auto px-4 py-3 thin-scroll">
+          {tab === 'ai' && <AiPanel settings={aiSettings} status={aiStatus} traces={aiTraces} onChangeSettings={onChangeAiSettings} />}
           {tab === 'observe' && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -469,23 +521,24 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     type="button"
                     onClick={onTogglePlay}
                     className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      isPlaying
+                      canStop
                         ? 'bg-[#b46537] hover:bg-[#c57242] text-white'
                         : 'bg-[#2a735a] hover:bg-[#338a6c] text-white'
                     }`}
                   >
-                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                    <span>{isPlaying ? '일시 정지' : '관찰 시작'}</span>
+                    {canStop ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{canStop ? (isPlaying ? '일시 정지' : '요청 취소') : '관찰 시작'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={onStepOnce}
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
-                    title="지금 바로 주민 행동 진행"
+                    disabled={aiBusy || queuedRequestCount > 0}
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                    title="다음 주민의 결정을 Ollama에 한 번 요청합니다"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
-                    <span>1단계</span>
+                    <span>모델 1회</span>
                   </button>
 
                   <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
@@ -551,7 +604,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#243731] hover:bg-[#2f4941] border border-white/10 px-3 py-1.5 text-xs font-medium text-[#e7f5ee] transition-colors whitespace-nowrap shrink-0"
                   >
                     <PartyPopper className="w-3.5 h-3.5 text-[#f4c977]" />
-                    <span>즉흥 축제</span>
+                    <span>축제 제안</span>
                   </button>
                 </div>
               </div>
@@ -580,18 +633,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                         />
                         <span className="font-semibold">{actor.name}</span>
                         <span className="text-[#88a196]">·</span>
-                        <span
-                          className={
-                            actor.project
-                              ? actor.project.style === 'weird'
-                                ? 'text-[#f2c37c]'
-                                : 'text-[#84e1bc]'
-                              : 'text-[#a8c4b6]'
-                          }
-                        >
-                          {actor.project
-                            ? `${actor.project.style === 'weird' ? '엉뚱' : '건축'}: ${actor.project.title}`
-                            : ACTIVITY_LABELS[actor.activity]}
+                        <span className="text-[#a8c4b6]">
+                          {aiBusy && aiStatus.resident === actor.name ? '모델 판단 중' : ACTIVITY_LABELS[actor.activity]}
                         </span>
                       </button>
                     );
@@ -649,6 +692,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                             style={{ backgroundColor: speakerMeta.color }}
                           />
                           <span className="font-semibold text-[#edf5f0] shrink-0">{msg.speaker}</span>
+                          <span className="text-[10px] text-[#86b99b] shrink-0">{msg.source === 'model' ? '모델' : '이전 기록'}</span>
                           <span className="text-[11px] text-[#7f978c] shrink-0">→ {msg.listener}</span>
                           <span className="text-[#d3e2da] break-keep">{msg.text}</span>
                         </div>
@@ -866,6 +910,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                         #{entry.step}
                       </span>
                       <span className="font-semibold text-[#94d8bc] shrink-0">{entry.agent}</span>
+                      <span className="text-[10px] text-[#83a694] shrink-0" title={entry.requestId ? `모델 요청 ${entry.requestId}` : undefined}>
+                        {entry.source === 'model' ? '모델' : entry.source === 'user' || entry.kind === 'user' ? '사용자' : '이전 기록'}
+                      </span>
                       <span className="text-[#c8d8d0] break-keep">{entry.description}</span>
                     </div>
                   ))}
