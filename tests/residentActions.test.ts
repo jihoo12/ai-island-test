@@ -53,6 +53,16 @@ test('successful model action is traceable and does not invent speech', () => {
   assert.deepEqual(world, before);
 });
 
+test('a move to the current position is rejected without recording progress or speech', () => {
+  const world = fixture();
+  const before = structuredClone(world);
+  const result = applyResidentDecision(world, 'Nori', decision({ action: 'move', x: 5, y: 5, text: 'This must not appear.', memory: 'This must not persist.' }), options);
+  assert.equal(result.accepted, false);
+  assert.match(result.description, /Already at that destination/);
+  assert.equal(result.next, world);
+  assert.deepEqual(world, before);
+});
+
 test('model speech is exactly its supplied content and no peer reply is fabricated', () => {
   const world = fixture();
   const text = 'Mugi, 같이 바닷가로 갈래?';
@@ -192,7 +202,9 @@ test('private resident memories remain isolated, bounded and available to their 
   assert.equal(state.self.memory[0], 'nori-private-2');
   assert.equal(state.self.last_feedback, 'nori-feedback');
   assert.equal(state.player_request, 'Build a new idea.');
-  assert.equal(state.nearby_tiles.length, 25);
+  assert.ok(state.legal_choices.includes('wait'));
+  assert.ok(state.legal_choices.includes('say:Mugi'));
+  assert.equal(state.nearby_tiles, undefined);
   const result = applyResidentDecision(world, 'Nori', decision({ memory: 'one new memory' }), options);
   assert.equal(result.next.actors[0].memory?.length, 8);
   assert.equal(result.next.actors[0].memory?.at(-1), 'one new memory');

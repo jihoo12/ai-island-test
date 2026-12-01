@@ -4,7 +4,17 @@ export type ResidentAction =
   | 'move' | 'gather' | 'build' | 'place_block' | 'remove_block'
   | 'give' | 'say' | 'rest' | 'dance' | 'fish' | 'wait';
 
-/** Every decision is model-authored. Unused action arguments must be null. */
+/** An available action with fixed arguments; the model chooses its exact ID. */
+export interface ResidentChoice {
+  id: string;
+  action: ResidentAction;
+  x: number | null;
+  y: number | null;
+  item: string | null;
+  target: ResidentName | '모두' | null;
+}
+
+/** Exact arguments of the model's selected action, plus its unmodified text. */
 export interface ResidentDecision {
   action: ResidentAction;
   x: number | null;
@@ -28,6 +38,12 @@ export interface AiTrace {
   status: 'pending' | 'applied' | 'rejected' | 'error' | 'cancelled';
   model: string;
   input: string;
+  /** Catalog used by this exact request, retained even when the world changes. */
+  offeredChoices?: ResidentChoice[];
+  choiceId?: string;
+  protocol?: 'legal-choice-v1';
+  attempt?: 1 | 2;
+  retryOf?: string;
   rawResponse?: string;
   response?: string;
   decision?: ResidentDecision;

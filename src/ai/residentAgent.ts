@@ -1,10 +1,10 @@
 import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai.ts';
 import type { AiBuildPace, IslandWorldState, ResidentName, TimeOfDay } from '../types/sandbox.ts';
 import { OllamaRequestError, requestOllamaChat } from './ollamaClient.ts';
-import { applyResidentDecision, buildResidentMessages, parseResidentDecision, RESIDENT_DECISION_SCHEMA } from './residentActions.ts';
+import { applyResidentDecision, prepareResidentTurn, resolveResidentChoice } from './residentActions.ts';
 
 type Sound = 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none';
-export type RunOutcome = 'applied' | 'rejected' | 'error' | 'cancelled' | 'busy';
+export type RunOutcome = 'applied' | 'rejected' | 'blocked' | 'error' | 'cancelled' | 'busy';
 
 interface RunnerHooks {
   getWorld: () => IslandWorldState;
@@ -29,6 +29,7 @@ export class ResidentAgentRunner {
   private active?: { controller: AbortController; trace: AiTrace };
   private sequence = 0;
   private completed = 0;
+  private rejectedTurns = 0;
 
   constructor(hooks: RunnerHooks) {
     this.hooks = hooks;
@@ -41,9 +42,13 @@ export class ResidentAgentRunner {
   cancel(reason = '사용자가 요청을 취소했습니다.'): void {
     const active = this.active;
     this.active = undefined;
+    this.rejectedTurns = 0;
     if (active) {
       active.controller.abort();
-      this.hooks.onTrace({ ...active.trace, status: 'cancelled', result: reason });
+      // A correction uses a new trace. Never overwrite the preceding rejection.
+      if (active.trace.status === 'pending') {
+        this.hooks.onTrace({ ...active.trace, status: 'cancelled', result: reason });
+      }
     }
     this.hooks.onStatus({ phase: 'stopped', completed: this.completed });
   }
@@ -57,7 +62,6 @@ export class ResidentAgentRunner {
     if (this.active) return 'busy';
     const now = this.hooks.now ?? Date.now;
     const startedAt = now();
-    const messages = buildResidentMessages(this.hooks.getWorld(), resident, { ...options, now: startedAt });
     const active = {
       controller: new AbortController(),
       trace: {
@@ -66,69 +70,135 @@ export class ResidentAgentRunner {
         at: startedAt,
         status: 'pending',
         model: settings.model,
-        input: JSON.stringify(messages, null, 2),
+        input: '',
+        protocol: 'legal-choice-v1',
+        attempt: 1,
+        offeredChoices: [],
       } satisfies AiTrace as AiTrace,
     };
     this.active = active;
-    this.hooks.onTrace(active.trace);
-    this.hooks.onStatus({ phase: 'thinking', resident, completed: this.completed });
+    const firstTraceId = active.trace.id;
+    let correction: { rejected_choice: string | null; reason: string } | undefined;
 
     try {
-      const reply = await (this.hooks.request ?? requestOllamaChat)({
-        ...settings,
-        messages,
-        schema: RESIDENT_DECISION_SCHEMA,
-        signal: active.controller.signal,
-      });
-      // Cancellation remains authoritative even if a transport ignores AbortSignal.
-      if (this.active !== active) return 'cancelled';
-      active.trace = {
-        ...active.trace,
-        model: reply.model,
-        rawResponse: reply.rawResponse,
-        response: reply.content,
-        durationMs: reply.elapsedMs,
-        promptTokens: reply.metrics.promptTokens,
-        outputTokens: reply.metrics.outputTokens,
-      };
+      for (const attempt of [1, 2] as const) {
+        if (this.active !== active) return 'cancelled';
+        const requestedAt = now();
+        if (attempt === 2) {
+          active.trace = {
+            id: `inference-${requestedAt}-${++this.sequence}`,
+            resident,
+            at: requestedAt,
+            status: 'pending',
+            model: settings.model,
+            input: '',
+            protocol: 'legal-choice-v1',
+            attempt,
+            retryOf: firstTraceId,
+            offeredChoices: [],
+          };
+        }
+        // Keep this request's catalog. A later world snapshot must not retarget its ID.
+        const turn = prepareResidentTurn(this.hooks.getWorld(), resident, { ...options, now: requestedAt });
+        const messages = correction
+          ? [...turn.messages, {
+            role: 'user' as const,
+            content: JSON.stringify({
+              correction,
+              instruction: 'Choose again from the current choices. Return only choice, text, memory.',
+            }),
+          }]
+          : turn.messages;
+        active.trace = {
+          ...active.trace,
+          input: JSON.stringify(messages, null, 2),
+          offeredChoices: turn.choices,
+        };
+        this.hooks.onTrace(active.trace);
+        this.hooks.onStatus({ phase: 'thinking', resident, completed: this.completed });
+        if (this.active !== active) return 'cancelled';
 
-      let outcome: 'applied' | 'rejected';
-      try {
-        const decision = parseResidentDecision(reply.content);
-        active.trace.decision = decision;
-        // Re-check resources, terrain and limits against the current world, not the prompt snapshot.
-        const result = applyResidentDecision(this.hooks.getWorld(), resident, decision, {
-          ...options, now: now(), requestId: active.trace.id,
+        const reply = await (this.hooks.request ?? requestOllamaChat)({
+          ...settings,
+          messages,
+          schema: turn.schema,
+          signal: active.controller.signal,
         });
-        outcome = result.accepted ? 'applied' : 'rejected';
-        active.trace.result = result.description;
-        if (result.accepted) {
+        // Cancellation remains authoritative even if a transport ignores AbortSignal.
+        if (this.active !== active) return 'cancelled';
+        this.completed += 1;
+        active.trace = {
+          ...active.trace,
+          model: reply.model,
+          rawResponse: reply.rawResponse,
+          response: reply.content,
+          choiceId: attemptedChoiceId(reply.content),
+          durationMs: reply.elapsedMs,
+          promptTokens: reply.metrics.promptTokens,
+          outputTokens: reply.metrics.outputTokens,
+        };
+
+        let result: ReturnType<typeof applyResidentDecision> | undefined;
+        let rejection = '';
+        try {
+          const { choiceId, decision } = resolveResidentChoice(reply.content, turn.choices);
+          active.trace = { ...active.trace, choiceId, decision };
+          // Re-check against the latest world, using the arguments selected from the original catalog.
+          result = applyResidentDecision(this.hooks.getWorld(), resident, decision, {
+            ...options, now: now(), requestId: active.trace.id,
+          });
+          rejection = result.description;
+        } catch (error) {
+          rejection = error instanceof Error ? error.message : '모델의 행동 선택을 해석할 수 없습니다.';
+        }
+
+        if (result?.accepted) {
           this.hooks.setWorld(result.next);
           // Optional audio must never turn an already executed action into a rejected trace.
           try { this.hooks.onSound?.(result.sound); } catch { /* Audio is cosmetic. */ }
-        } else {
-          this.feedback(resident, result.description);
+          this.rejectedTurns = 0;
+          this.active = undefined;
+          active.trace = { ...active.trace, status: 'applied', result: result.description };
+          this.hooks.onTrace(active.trace);
+          this.hooks.onStatus({ phase: 'ready', resident, completed: this.completed });
+          return 'applied';
         }
-      } catch (error) {
-        outcome = 'rejected';
-        active.trace.result = error instanceof Error ? error.message : '모델의 행동 JSON을 해석할 수 없습니다.';
-        this.feedback(resident, active.trace.result);
+
+        this.feedback(resident, rejection);
+        active.trace = { ...active.trace, status: 'rejected', result: rejection };
+        this.hooks.onTrace(active.trace);
+        if (this.active !== active) return 'cancelled';
+        // A malformed or stale action earns at most one new model request, never a replacement action.
+        correction = {
+          rejected_choice: turn.choices.some((choice) => choice.id === active.trace.choiceId)
+            ? active.trace.choiceId!.slice(0, 120) : null,
+          reason: rejection.slice(0, 200),
+        };
       }
-      this.completed += 1;
+
       this.active = undefined;
-      this.hooks.onTrace({ ...active.trace, status: outcome });
+      this.rejectedTurns += 1;
+      if (this.rejectedTurns >= 3) {
+        this.rejectedTurns = 0;
+        this.hooks.onStatus({
+          phase: 'error', resident, completed: this.completed,
+          error: '모델 응답이 3턴 연속으로 두 번씩 거절되어 진행을 멈췄어요. 추론 기록을 확인한 뒤 다시 시작해 주세요.',
+        });
+        return 'blocked';
+      }
       this.hooks.onStatus({ phase: 'ready', resident, completed: this.completed });
-      return outcome;
+      return 'rejected';
     } catch (error) {
       if (this.active !== active) return 'cancelled';
       this.active = undefined;
+      this.rejectedTurns = 0;
       const detail = error instanceof Error ? error.message : 'Ollama 호출에 실패했습니다.';
       this.hooks.onTrace({
         ...active.trace,
         status: 'error',
         result: detail,
         rawResponse: error instanceof OllamaRequestError ? error.rawResponse : active.trace.rawResponse,
-        durationMs: error instanceof OllamaRequestError ? error.elapsedMs : now() - startedAt,
+        durationMs: error instanceof OllamaRequestError ? error.elapsedMs : now() - active.trace.at,
       });
       this.hooks.onStatus({ phase: 'error', resident, error: detail, completed: this.completed });
       return 'error';
@@ -143,5 +213,16 @@ export class ResidentAgentRunner {
         ? { ...actor, lastFeedback: `Action rejected: ${message}` }
         : actor),
     });
+  }
+}
+
+/** Retain an unknown choice for auditing without treating it as an executable action. */
+function attemptedChoiceId(content: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(content);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      && 'choice' in value && typeof value.choice === 'string' ? value.choice : undefined;
+  } catch {
+    return undefined;
   }
 }

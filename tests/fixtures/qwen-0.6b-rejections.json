@@ -1,0 +1,1248 @@
+{
+  "description": "Minimized observations and model replies from a reported 25-turn qwen3:0.6b run. Timestamps, HTTP bodies and request identifiers omitted. Seed 42 matches the reported initial map. The only board change was the first sign at (7,6). These are regression fixtures, not outputs from the updated protocol.",
+  "model": "qwen3:0.6b",
+  "seed": 42,
+  "size": 16,
+  "cases": [
+    {
+      "case": 1,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": []
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 7906,
+      "reportedStatus": "applied",
+      "reportedResult": "(7, 6)에 표지판을 지었어요 (나무 -1).",
+      "response": {
+        "action": "build",
+        "x": 7,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "sign requires text (max64).",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 2,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": []
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 10486,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "아무도 놀이지 않아요!",
+        "memory": "아무도 놀이지 않아요!"
+      }
+    },
+    {
+      "case": 3,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": []
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 5886,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 8,
+        "item": "tree",
+        "target": null,
+        "text": "I'm building a tree for the path.",
+        "memory": "I'm building a tree for the path."
+      }
+    },
+    {
+      "case": 4,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Executed build. (7, 6)에 표지판을 지었어요 (나무 -1)."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 8986,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires target=null.",
+      "response": {
+        "action": "build",
+        "x": 7,
+        "y": 6,
+        "item": "sign",
+        "target": "Nori",
+        "text": "sign requires text (max64).",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 5,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "새로운 섬을 건설하려면 환영하는 것이 바람직합니다.",
+        "memory": "새로운 섬을 건설하려면 환영하는 것이 바람직합니다."
+      }
+    },
+    {
+      "case": 6,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "gather requires item=null.",
+      "response": {
+        "action": "gather",
+        "x": 8,
+        "y": 10,
+        "item": "wood",
+        "target": null,
+        "text": "I am Sora, a builder and a traveler. I have 2 wood and 2 stone materials.",
+        "memory": "I have 2 wood and 2 stone materials."
+      }
+    },
+    {
+      "case": 7,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Action rejected: build requires target=null."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target must be dry land.",
+      "response": {
+        "action": "move",
+        "x": 5,
+        "y": 5,
+        "item": null,
+        "target": null,
+        "text": "이곳은 풍부한 작은 섬입니다. 희망이 있는 곳입니다.",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 8,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "sign requires text (max64).",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 9,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: gather requires item=null."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Construction target is occupied by a structure, resource or resident.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 10,
+        "item": "tree",
+        "target": null,
+        "text": "I'm building a tree for the island.",
+        "memory": "I'm building a tree for the island."
+      }
+    },
+    {
+      "case": 10,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Action rejected: Target must be dry land."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 6,
+        "y": 6,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 11,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "sign requires text (max64).",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 12,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Construction target is occupied by a structure, resource or resident."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "say requires x=null and y=null.",
+      "response": {
+        "action": "say",
+        "x": 8,
+        "y": 10,
+        "item": "path",
+        "target": "Nori",
+        "text": "I've set up a path for our new construction. Let's start building together.",
+        "memory": "I've set up a path for our new construction. Let's start building together."
+      }
+    },
+    {
+      "case": 13,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Action rejected: build requires a valid structure item."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "move requires item=null.",
+      "response": {
+        "action": "move",
+        "x": 7,
+        "y": 5,
+        "item": "wood",
+        "target": "Mugi",
+        "text": "이미지에 있는 섬을 더해보기",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 14,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 6,
+        "item": "sign",
+        "target": null,
+        "text": "sign requires text (max64).",
+        "memory": "sign requires text (max64)."
+      }
+    },
+    {
+      "case": 15,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: say requires x=null and y=null."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "Target is too far away. Move within distance 1.5 first.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 8,
+        "item": "tree",
+        "target": null,
+        "text": "I'll build a tree to provide shade and shelter.",
+        "memory": "I built a tree to provide shade and shelter."
+      }
+    },
+    {
+      "case": 16,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Action rejected: move requires item=null."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 6,
+        "y": 6,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 17,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 10,
+        "y": 7,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 18,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: Target is too far away. Move within distance 1.5 first."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "build"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "gather requires item=null.",
+      "response": {
+        "action": "gather",
+        "x": 8,
+        "y": 10,
+        "item": "wood",
+        "target": null,
+        "text": "I have 2 wood materials.",
+        "memory": "I have 2 wood materials."
+      }
+    },
+    {
+      "case": 19,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64)."
+        ],
+        "last_feedback": "Action rejected: build requires a valid structure item."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "applied",
+      "reportedResult": "(7, 7)로 이동했어요.",
+      "response": {
+        "action": "move",
+        "x": 7,
+        "y": 7,
+        "item": null,
+        "target": null,
+        "text": "이미지로 보여주기 위해 이동합니다.",
+        "memory": "이미지로 보여주기 위해 이동합니다."
+      }
+    },
+    {
+      "case": 20,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: build requires a valid structure item."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "walk"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "move requires target=null.",
+      "response": {
+        "action": "move",
+        "x": 10,
+        "y": 7,
+        "item": null,
+        "target": "Nori",
+        "text": "Nori",
+        "memory": "모두 환영합니다."
+      }
+    },
+    {
+      "case": 21,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: gather requires item=null."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "walk"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "say requires x=null and y=null.",
+      "response": {
+        "action": "say",
+        "x": 8,
+        "y": 10,
+        "item": "path",
+        "target": "Nori",
+        "text": "모두, 이 건물에 집중해보세요.",
+        "memory": "모두, 이 건물에 집중해보세요."
+      }
+    },
+    {
+      "case": 22,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64).",
+          "이미지로 보여주기 위해 이동합니다."
+        ],
+        "last_feedback": "Executed move. (7, 7)로 이동했어요."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 7,
+        "y": 7,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 23,
+      "resident": "Mugi",
+      "self": {
+        "name": "Mugi",
+        "x": 10,
+        "y": 7,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: move requires target=null."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "walk"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 10,
+        "y": 7,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 24,
+      "resident": "Sora",
+      "self": {
+        "name": "Sora",
+        "x": 8,
+        "y": 10,
+        "bag": {
+          "wood": 2,
+          "stone": 2
+        },
+        "memory": [],
+        "last_feedback": "Action rejected: say requires x=null and y=null."
+      },
+      "peers": [
+        {
+          "name": "Nori",
+          "x": 7,
+          "y": 7,
+          "bag": {
+            "wood": 1,
+            "stone": 2
+          },
+          "activity": "walk"
+        },
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "rejected",
+      "reportedResult": "build requires a valid structure item.",
+      "response": {
+        "action": "build",
+        "x": 8,
+        "y": 10,
+        "item": "stone",
+        "target": null,
+        "text": "stone",
+        "memory": "stone"
+      }
+    },
+    {
+      "case": 25,
+      "resident": "Nori",
+      "self": {
+        "name": "Nori",
+        "x": 7,
+        "y": 7,
+        "bag": {
+          "wood": 1,
+          "stone": 2
+        },
+        "memory": [
+          "sign requires text (max64).",
+          "이미지로 보여주기 위해 이동합니다."
+        ],
+        "last_feedback": "Action rejected: build requires a valid structure item."
+      },
+      "peers": [
+        {
+          "name": "Mugi",
+          "x": 10,
+          "y": 7,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        },
+        {
+          "name": "Sora",
+          "x": 8,
+          "y": 10,
+          "bag": {
+            "wood": 2,
+            "stone": 2
+          },
+          "activity": "idle"
+        }
+      ],
+      "buildWaitMs": 0,
+      "reportedStatus": "applied",
+      "reportedResult": "(7, 7)로 이동했어요.",
+      "response": {
+        "action": "move",
+        "x": 7,
+        "y": 7,
+        "item": null,
+        "target": null,
+        "text": "이미지로 보여주기 위해 이동합니다.",
+        "memory": "sign requires text (max64). 이미지로 보여주기 위해 이동합니다."
+      }
+    }
+  ]
+}

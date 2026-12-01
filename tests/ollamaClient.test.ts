@@ -95,6 +95,7 @@ test('network failure returns an error with no fallback response', async () => {
 
 test('rejects malformed, empty, incomplete, or non-assistant API responses', async (t) => {
   const examples = [
+    '',
     'not JSON',
     'null',
     '[]',
@@ -102,7 +103,6 @@ test('rejects malformed, empty, incomplete, or non-assistant API responses', asy
     JSON.stringify({ ...envelope, done_reason: 'length' }),
     JSON.stringify({ ...envelope, model: '' }),
     JSON.stringify({ ...envelope, message: { role: 'user', content: '{}' } }),
-    JSON.stringify({ ...envelope, message: { role: 'assistant', content: '  ' } }),
     JSON.stringify({ ...envelope, message: { role: 'assistant', content: null } }),
   ];
   for (const raw of examples) {
@@ -110,6 +110,16 @@ test('rejects malformed, empty, incomplete, or non-assistant API responses', asy
       const fetchImpl: typeof fetch = async () => new Response(raw, { status: 200 });
       await assert.rejects(requestOllamaChat({ schema, messages, fetchImpl }), checkError('invalid_response', raw));
     });
+  }
+});
+
+test('passes completed blank assistant content unchanged to action validation', async () => {
+  for (const content of ['', '  \n']) {
+    const raw = JSON.stringify({ ...envelope, message: { role: 'assistant', content } });
+    const fetchImpl: typeof fetch = async () => new Response(raw, { status: 200 });
+    const result = await requestOllamaChat({ schema, messages, fetchImpl });
+    assert.equal(result.content, content);
+    assert.equal(result.rawResponse, raw);
   }
 });
 

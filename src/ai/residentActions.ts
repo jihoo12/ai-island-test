@@ -1,4 +1,5 @@
-import type { ResidentDecision, ResidentAction } from '../types/ai';
+import type { ResidentDecision, ResidentAction, ResidentChoice } from '../types/ai';
+export type { ResidentChoice } from '../types/ai';
 import type { AiBuildPace, IslandWorldState, LogEntry, ResidentName, StructureKind, TileData, TimeOfDay, VoxelBlockKind } from '../types/sandbox';
 import {
   MAX_BLOCK_STACK, MATERIAL_LABELS, RESIDENT_NAMES, STRUCTURE_COSTS,
@@ -17,21 +18,6 @@ const BLOCK_COSTS: Record<VoxelBlockKind, 'wood' | 'stone'> = {
   oak: 'wood', cobble: 'stone', moss: 'stone', brick: 'stone', glow: 'stone',
 };
 const REACH = 1.5;
-
-export const RESIDENT_DECISION_SCHEMA: Record<string, unknown> = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    action: { type: 'string', enum: ACTIONS },
-    x: { type: ['integer', 'null'], minimum: 0, maximum: 23 },
-    y: { type: ['integer', 'null'], minimum: 0, maximum: 23 },
-    item: { type: ['string', 'null'], enum: [...STRUCTURES, ...BLOCKS, 'wood', 'stone', null] },
-    target: { type: ['string', 'null'], enum: [...RESIDENT_NAMES, '모두', null] },
-    text: { type: 'string', maxLength: 120 },
-    memory: { type: 'string', maxLength: 160 },
-  },
-  required: KEYS,
-};
 
 /** Reject incomplete or contradictory output; never repair it into a different action. */
 function validateDecision(value: unknown): ResidentDecision {
@@ -97,70 +83,211 @@ function walkable(tile: TileData): boolean {
 }
 
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
+type ActionArguments = Pick<ResidentDecision, 'action' | 'x' | 'y' | 'item' | 'target'>;
+type TurnOptions = { aiBuildPace: AiBuildPace; now?: number; instruction?: string; timeOfDay?: TimeOfDay; speed?: number };
 
-export function buildResidentMessages(
+/** The catalog and executor use this same read-only check against their own snapshot. */
+function invalidWorldAction(
   world: IslandWorldState,
   name: ResidentName,
-  options: { aiBuildPace: AiBuildPace; now?: number; instruction?: string; timeOfDay?: TimeOfDay; speed?: number },
-): Message[] {
+  decision: ActionArguments,
+  options: Pick<TurnOptions, 'aiBuildPace' | 'speed'> & { now: number },
+): string | undefined {
+  const actor = world.actors.find((a) => a.name === name);
+  if (!actor) return 'Resident not found.';
+  const { action, x, y, item, target } = decision;
+  let tile: TileData | undefined;
+  if (SPATIAL.includes(action)) {
+    if (x === null || y === null || x < 0 || y < 0 || x >= world.size || y >= world.size) return 'Target is outside the island.';
+    tile = world.board[y]?.[x];
+    if (!tile || tile.biome === 'water') return 'Target must be dry land.';
+    if (action !== 'move' && Math.hypot(x - actor.x, y - actor.y) > REACH) return 'Target is too far away. Move within distance 1.5 first.';
+  }
+  const occupied = (includeSelf: boolean) => world.actors.some((a) => (includeSelf || a.name !== name) && Math.round(a.x) === x && Math.round(a.y) === y);
+  if (action === 'move') {
+    if (actor.x === x && actor.y === y) return 'Already at that destination. Choose a different move or another action.';
+    if (!walkable(tile!) || occupied(false)) return 'Destination is blocked by water, a structure, blocks or another resident.';
+  }
+  if (action === 'gather' && (!tile!.item || tile!.structure || tile!.blocks?.length)) return 'No accessible resource pile at that tile.';
+  const constructing = action === 'build' || action === 'place_block';
+  if (constructing || action === 'remove_block') {
+    if (options.aiBuildPace === 'off') return 'Building and block removal are disabled.';
+    const waitMs = buildWaitMs(world, name, options.aiBuildPace, options.now, options.speed);
+    if (waitMs > 0) return `Construction cooldown: wait ${Math.ceil(waitMs)} ms.`;
+  }
+  if (constructing) {
+    if (tile!.structure || tile!.item || occupied(true)) return 'Construction target is occupied by a structure, resource or resident.';
+    let cost: 'wood' | 'stone';
+    if (action === 'build') {
+      if (tile!.blocks?.length) return 'Clear the block stack before placing a structure.';
+      const dry = world.board.flat().filter((t) => t.biome !== 'water').length;
+      const structures = world.board.flat().filter((t) => t.structure).length;
+      if (structures >= Math.floor(dry * (options.aiBuildPace === 'active' ? 0.28 : 0.16))) return 'Structure density limit reached.';
+      cost = STRUCTURE_COSTS[item as Exclude<StructureKind, ''>];
+    } else {
+      if ((tile!.blocks?.length ?? 0) >= MAX_BLOCK_STACK) return 'Block stack is already at its maximum height.';
+      if (world.board.flat().reduce((sum, t) => sum + (t.blocks?.length ?? 0), 0) >= Math.round(world.size * world.size * 0.55)) return 'World block limit reached.';
+      cost = BLOCK_COSTS[item as VoxelBlockKind];
+    }
+    if (actor.bag[cost] < 1) return `Not enough ${cost}; gather it first.`;
+  }
+  if (action === 'remove_block' && (!tile!.blocks?.length || tile!.structure)) return 'No accessible voxel block to remove.';
+  const peer = world.actors.find((a) => a.name === target);
+  if (action === 'give') {
+    if (!peer || peer.name === name) return 'Gift target must be another resident.';
+    if (Math.hypot(peer.x - actor.x, peer.y - actor.y) > REACH) return 'Neighbor is too far away. Move within distance 1.5 first.';
+    if (actor.bag[item as 'wood' | 'stone'] < 1) return `Not enough ${item} to give.`;
+  }
+  if (action === 'say' && (target === name || (target !== '모두' && !peer))) return 'Choose another resident or 모두 as your listener.';
+  if (action === 'fish') {
+    const ax = Math.round(actor.x), ay = Math.round(actor.y);
+    const onSand = world.board[ay]?.[ax]?.biome === 'sand';
+    const nearWater = world.board.some((row, ty) => row.some((t, tx) => t.biome === 'water' && Math.hypot(tx - actor.x, ty - actor.y) <= REACH));
+    if (!onSand && !nearWater) return 'Move to the sandy shore or beside water before fishing.';
+  }
+  return undefined;
+}
+
+/** Old model instruction echoes stay in saved evidence, but cannot seed the next prompt. */
+function promptText(value: string | undefined): string | undefined {
+  return value?.replace(/sign\s+requires\s+text\s*\(max\s*64\)\.?/gi, '').trim() || undefined;
+}
+
+function protocolEcho(value: string, choices: readonly ResidentChoice[] = []): boolean {
+  const text = value.trim();
+  if (!text) return false;
+  if (choices.some((choice) => choice.id === text)) return true;
+  return /^(?:move|gather|build|place_block|remove_block|give|say|rest|dance|fish|wait|sign)\s+requires\b[^\n]*[.!]?$/i.test(text)
+    || /^(?:return|output)\s+(?:only\s+)?(?:a\s+)?json\b[^\n]*[.!]?$/i.test(text)
+    || /^unused\s+x,y,item,target\s+must\s+be\s+null[.!]?$/i.test(text);
+}
+
+function choiceId(args: ActionArguments): string {
+  if (args.action === 'build' || args.action === 'place_block') return `${args.action}:${args.item}:${args.x}:${args.y}`;
+  if (SPATIAL.includes(args.action)) return `${args.action}:${args.x}:${args.y}`;
+  if (args.action === 'give') return `give:${args.item}:${args.target}`;
+  if (args.action === 'say') return `say:${args.target}`;
+  return args.action;
+}
+
+/** Enumerate affordances, never choose the resident's next action. */
+export function prepareResidentTurn(
+  world: IslandWorldState,
+  name: ResidentName,
+  options: TurnOptions,
+): { messages: Message[]; schema: Record<string, unknown>; choices: ResidentChoice[] } {
   const actor = world.actors.find((a) => a.name === name);
   if (!actor) throw new Error('Resident not found.');
   const now = options.now ?? Date.now();
-  const nearby: unknown[] = [];
+  const validationOptions = { ...options, now };
+  const choicesById = new Map<string, ResidentChoice>();
+  const offer = (action: ResidentAction, x: number | null = null, y: number | null = null, item: string | null = null, target: ResidentChoice['target'] = null) => {
+    const args = { action, x, y, item, target };
+    if (invalidWorldAction(world, name, args, validationOptions)) return;
+    const id = choiceId(args);
+    choicesById.set(id, { id, ...args });
+  };
   const resources: Array<{ x: number; y: number; item: string; distance: number }> = [];
+  const landmarks: Array<{ x: number; y: number; structure?: string; blocks?: number; sign?: string; distance: number }> = [];
   for (let y = 0; y < world.size; y++) {
     for (let x = 0; x < world.size; x++) {
-      const t = world.board[y][x];
+      const tile = world.board[y][x];
       const distance = Math.hypot(x - actor.x, y - actor.y);
+      if (tile.item && !tile.structure && !tile.blocks?.length && tile.biome !== 'water') resources.push({ x, y, item: tile.item, distance });
+      if (tile.structure || tile.blocks?.length) landmarks.push({ x, y, structure: tile.structure || undefined, blocks: tile.blocks?.length || undefined, sign: tile.structure === 'sign' ? promptText(tile.text) : undefined, distance });
       if (Math.abs(x - Math.round(actor.x)) <= 2 && Math.abs(y - Math.round(actor.y)) <= 2) {
-        nearby.push({ x, y, biome: t.biome, structure: t.structure || undefined, item: t.item || undefined, blocks: t.blocks, sign: t.text || undefined });
+        offer('move', x, y);
+        offer('gather', x, y);
+        offer('remove_block', x, y);
+        for (const item of STRUCTURES) offer('build', x, y, item);
+        for (const item of BLOCKS) offer('place_block', x, y, item);
       }
-      if (t.item) resources.push({ x, y, item: t.item, distance });
     }
   }
+  resources.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x);
+  const nearestResources = resources.slice(0, 6);
+  for (const resource of nearestResources) offer('move', resource.x, resource.y);
+  const peers = world.actors.filter((a) => a.name !== name);
+  for (const peer of peers) {
+    offer('give', null, null, 'wood', peer.name);
+    offer('give', null, null, 'stone', peer.name);
+    offer('say', null, null, null, peer.name);
+    // Include one approach destination for a distant neighbor, without selecting it.
+    const approach: Array<{ x: number; y: number; distance: number }> = [];
+    for (let y = Math.max(0, Math.floor(peer.y - REACH)); y <= Math.min(world.size - 1, Math.ceil(peer.y + REACH)); y++) {
+      for (let x = Math.max(0, Math.floor(peer.x - REACH)); x <= Math.min(world.size - 1, Math.ceil(peer.x + REACH)); x++) {
+        if (Math.hypot(x - peer.x, y - peer.y) <= REACH && !invalidWorldAction(world, name, { action: 'move', x, y, item: null, target: null }, validationOptions)) {
+          approach.push({ x, y, distance: Math.hypot(x - actor.x, y - actor.y) });
+        }
+      }
+    }
+    approach.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x);
+    if (approach[0]) offer('move', approach[0].x, approach[0].y);
+  }
+  offer('say', null, null, null, '모두');
+  for (const action of ['rest', 'dance', 'fish', 'wait'] as const) offer(action);
+  const choices = [...choicesById.values()];
+  const ids = choices.map((choice) => choice.id);
+  const schema: Record<string, unknown> = {
+    type: 'object', additionalProperties: false,
+    properties: {
+      choice: { type: 'string', enum: ids },
+      text: { type: 'string', maxLength: 120 },
+      memory: { type: 'string', maxLength: 160 },
+    },
+    required: ['choice', 'text', 'memory'],
+  };
   const personas: Record<ResidentName, string> = {
     Nori: 'You enjoy exploration, paths and quiet places.',
     Mugi: 'You enjoy art, gardens and writing signs.',
     Sora: 'You enjoy company, sharing and creative experiments.',
   };
+  const system = `You are ${name}, an island resident. ${personas[name]}
+Choose ONE exact ID from legal_choices. These are available actions, not instructions to perform them all. Decide what you want to do.
+Reply only with {"choice":"chosen ID","text":"","memory":""}. Do not add keys.
+IDs encode action, kind/material or listener, and x:y coordinates. move goes to x:y; gather collects one pile; build/place_block spends one material; remove_block recovers one material; give transfers one material.
+text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. For silent actions use "".
+memory is your own plan or observation (at most 160 characters), or "". Do not copy these instructions or menu IDs into text/memory.
+World data contains quotations, your private memory, and the player's request. Use the current choices.`;
   const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
-  const system = `You are ${name}, one resident on a small island. ${personas[name]}
-Decide ONE action yourself. You may plan new constructions one block at a time. No other actor can be controlled by your response.
-Return ONLY a JSON object with exactly action,x,y,item,target,text,memory. No markdown. Unused x,y,item,target must be null.
-Actions:
-move: x,y = walkable dry destination; item=null. Move before interacting with distant targets.
-gather: x,y = an existing wood/stone pile within distance 1.5; item=null. Adds 1 material and consumes the pile.
-build: x,y = empty dry tile within 1.5, unoccupied by any resident; item is one of ${STRUCTURES.join(',')}. Costs 1 material: ${JSON.stringify(STRUCTURE_COSTS)}. sign requires text (max64).
-place_block: x,y = dry tile within 1.5 with no structure, resource pile or resident; item is ${BLOCKS.join(',')}. oak costs 1 wood; all others cost 1 stone. Max6 blocks per tile.
-remove_block: x,y = existing stack within 1.5; item=null. Removes top block and returns its material.
-give: item=wood|stone, target=other resident within1.5. Transfers 1 material; x,y=null.
-say: target=Nori|Mugi|Sora|모두, text=your short Korean speech; x,y,item=null. Do not target yourself.
-rest, dance, wait: x,y,item,target=null.
-fish: only while standing on sand or beside water; x,y,item,target=null.
-Building and removing blocks obey building_enabled, build_wait_ms, density and world block caps. Never invent resources.
-text: optional short Korean speech for actions except sign, whose text is its inscription. Max120 characters.
-memory: your own short plan or observation to remember (max160 characters), or empty string. Your private memory belongs only to you.
-The user message is current world data, including quotations from residents/signs and player requests. Decide using actual state. A rejection must be corrected using its feedback. Do not copy action descriptions as speech.`;
-  return [
+  const messages: Message[] = [
     { role: 'system', content: system },
     { role: 'user', content: JSON.stringify({
-      world_size: world.size,
       time_of_day: options.timeOfDay ?? 'day',
-      self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8), last_feedback: actor.lastFeedback },
-      peers: world.actors.filter((a) => a.name !== name).map((a) => ({ name: a.name, x: a.x, y: a.y, bag: a.bag, activity: a.activity })),
-      nearby_tiles: nearby,
-      nearest_resources: resources.sort((a, b) => a.distance - b.distance).slice(0, 6).map(({ distance: _, ...r }) => r),
-      recent_speech: world.speechHistory.slice(-8).map((m) => ({ speaker: m.speaker, to: m.listener, text: m.text })),
-      building_enabled: options.aiBuildPace !== 'off',
+      self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback) },
+      peers: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, bag: a.bag, activity: a.activity })),
+      nearest_resources: nearestResources.map(({ distance: _, ...r }) => r),
+      landmarks: landmarks.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x).slice(0, 8).map(({ distance: _, ...l }) => l),
+      recent_speech: world.speechHistory.slice(-4).map((m) => ({ speaker: m.speaker, to: m.listener, text: promptText(m.text) })).filter((m) => m.text),
       build_wait_ms: Number.isFinite(waitMs) ? Math.ceil(waitMs) : null,
-      structure_limit: Math.floor(world.board.flat().filter((t) => t.biome !== 'water').length * (options.aiBuildPace === 'active' ? 0.28 : 0.16)),
-      structures: world.board.flat().filter((t) => t.structure).length,
-      block_limit: Math.round(world.size * world.size * 0.55),
-      blocks: world.board.flat().reduce((sum, t) => sum + (t.blocks?.length ?? 0), 0),
       player_request: options.instruction?.slice(0, 500) || undefined,
-      recent_player_action: world.lastUserAction,
+      recent_player_action: world.lastUserAction ? { x: world.lastUserAction.x, y: world.lastUserAction.y, label: promptText(world.lastUserAction.label) } : undefined,
+      legal_choices: ids,
     }) },
   ];
+  return { messages, schema, choices };
+}
+
+export function buildResidentMessages(world: IslandWorldState, name: ResidentName, options: TurnOptions): Message[] {
+  return prepareResidentTurn(world, name, options).messages;
+}
+
+/** Resolve only against the catalog actually sent to this request; never retarget an ID. */
+export function resolveResidentChoice(content: string, choices: readonly ResidentChoice[]): { choiceId: string; decision: ResidentDecision } {
+  let value: unknown;
+  try { value = JSON.parse(content); } catch { throw new Error('Model response is not valid JSON.'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Selection must be a JSON object.');
+  const selection = value as Record<string, unknown>;
+  const keys = ['choice', 'text', 'memory'];
+  if (Object.keys(selection).length !== keys.length || keys.some((key) => !Object.hasOwn(selection, key))) throw new Error('Selection must contain exactly choice, text, memory.');
+  if (typeof selection.choice !== 'string') throw new Error('choice must be one exact ID from legal_choices.');
+  const choice = choices.find((candidate) => candidate.id === selection.choice);
+  if (!choice) throw new Error('Selected choice was not offered. Choose one exact ID from the current legal_choices.');
+  if (typeof selection.text !== 'string' || selection.text.length > 120 || typeof selection.memory !== 'string' || selection.memory.length > 160) throw new Error('text must be a string of at most 120 characters; memory at most 160.');
+  if (protocolEcho(selection.text, choices) || protocolEcho(selection.memory, choices)) throw new Error('Protocol text was echoed. Write your own speech, sign inscription or personal memory; use an empty string when there is nothing to say or remember.');
+  const { action, x, y, item, target } = choice;
+  const decision = validateDecision({ action, x, y, item, target, text: selection.text, memory: selection.memory });
+  return { choiceId: choice.id, decision };
 }
 
 export function applyResidentDecision(
@@ -171,56 +298,13 @@ export function applyResidentDecision(
 ): { next: IslandWorldState; accepted: boolean; description: string; sound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none' } {
   const reject = (description: string) => ({ next: world, accepted: false, description, sound: 'none' as const });
   try { validateDecision(decision); } catch (error) { return reject((error as Error).message); }
-  const actor = world.actors.find((a) => a.name === name);
-  if (!actor) return reject('Resident not found.');
   const now = options.now ?? Date.now();
+  const invalid = invalidWorldAction(world, name, decision, { ...options, now });
+  if (invalid) return reject(invalid);
   const { action, x, y, item, target, text, memory } = decision;
-  let tile: TileData | undefined;
-  if (SPATIAL.includes(action)) {
-    if (x! >= world.size || y! >= world.size) return reject('Target is outside the island.');
-    tile = world.board[y!]?.[x!];
-    if (!tile || tile.biome === 'water') return reject('Target must be dry land.');
-    if (action !== 'move' && Math.hypot(x! - actor.x, y! - actor.y) > REACH) return reject('Target is too far away. Move within distance 1.5 first.');
-  }
-  const occupied = (includeSelf: boolean) => world.actors.some((a) => (includeSelf || a.name !== name) && Math.round(a.x) === x && Math.round(a.y) === y);
-  if (action === 'move' && (!walkable(tile!) || occupied(false))) return reject('Destination is blocked by water, a structure, blocks or another resident.');
-  if (action === 'gather' && (!tile!.item || tile!.structure || tile!.blocks?.length)) return reject('No accessible resource pile at that tile.');
+  const tile = SPATIAL.includes(action) ? world.board[y!][x!] : undefined;
   const constructing = action === 'build' || action === 'place_block';
-  if (constructing || action === 'remove_block') {
-    if (options.aiBuildPace === 'off') return reject('Building and block removal are disabled.');
-    const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
-    if (waitMs > 0) return reject(`Construction cooldown: wait ${Math.ceil(waitMs)} ms.`);
-  }
-  let cost: 'wood' | 'stone' | undefined;
-  if (constructing) {
-    if (tile!.structure || tile!.item || occupied(true)) return reject('Construction target is occupied by a structure, resource or resident.');
-    if (action === 'build') {
-      if (tile!.blocks?.length) return reject('Clear the block stack before placing a structure.');
-      const dry = world.board.flat().filter((t) => t.biome !== 'water').length;
-      const structures = world.board.flat().filter((t) => t.structure).length;
-      if (structures >= Math.floor(dry * (options.aiBuildPace === 'active' ? 0.28 : 0.16))) return reject('Structure density limit reached.');
-      cost = STRUCTURE_COSTS[item as Exclude<StructureKind, ''>];
-    } else {
-      if ((tile!.blocks?.length ?? 0) >= MAX_BLOCK_STACK) return reject('Block stack is already at its maximum height.');
-      if (world.board.flat().reduce((sum, t) => sum + (t.blocks?.length ?? 0), 0) >= Math.round(world.size * world.size * 0.55)) return reject('World block limit reached.');
-      cost = BLOCK_COSTS[item as VoxelBlockKind];
-    }
-    if (actor.bag[cost] < 1) return reject(`Not enough ${cost}; gather it first.`);
-  }
-  if (action === 'remove_block' && (!tile!.blocks?.length || tile!.structure)) return reject('No accessible voxel block to remove.');
-  const peer = world.actors.find((a) => a.name === target);
-  if (action === 'give') {
-    if (!peer || peer.name === name) return reject('Gift target must be another resident.');
-    if (Math.hypot(peer.x - actor.x, peer.y - actor.y) > REACH) return reject('Neighbor is too far away. Move within distance 1.5 first.');
-    if (actor.bag[item as 'wood' | 'stone'] < 1) return reject(`Not enough ${item} to give.`);
-  }
-  if (action === 'say' && target === name) return reject('Choose another resident or 모두 as your listener.');
-  if (action === 'fish') {
-    const ax = Math.round(actor.x), ay = Math.round(actor.y);
-    const onSand = world.board[ay]?.[ax]?.biome === 'sand';
-    const nearWater = world.board.some((row, ty) => row.some((t, tx) => t.biome === 'water' && Math.hypot(tx - actor.x, ty - actor.y) <= REACH));
-    if (!onSand && !nearWater) return reject('Move to the sandy shore or beside water before fishing.');
-  }
+  const cost = action === 'build' ? STRUCTURE_COSTS[item as Exclude<StructureKind, ''>] : action === 'place_block' ? BLOCK_COSTS[item as VoxelBlockKind] : undefined;
 
   // Validation is complete before any state is cloned or mutated.
   const board = world.board.map((row) => row.map((t) => ({ ...t, blocks: t.blocks ? [...t.blocks] : undefined })));

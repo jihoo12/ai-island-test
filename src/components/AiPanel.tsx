@@ -30,30 +30,58 @@ const codeClass = 'mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rou
 
 function TraceEntry({ trace }: { trace: AiTrace }) {
   const time = new Date(trace.at).toLocaleTimeString('ko-KR', { hour12: false });
+  const selectionProtocol = trace.protocol === 'legal-choice-v1';
+  const selectedChoice = trace.offeredChoices?.find((choice) => choice.id === trace.choiceId);
+  const showReason = trace.status === 'rejected' || trace.status === 'error' || trace.status === 'cancelled';
   return (
     <details className="rounded-xl border border-white/10 bg-[#14201b] px-3 py-2">
       <summary className="cursor-pointer text-xs text-[#dbe9e1]">
         <span className="ml-1 font-mono-num text-[#8aa99a]">{time}</span>
         <span className="ml-2 font-semibold">{trace.resident}</span>
         <span className={`ml-2 font-medium ${TRACE_COLORS[trace.status]}`}>{TRACE_LABELS[trace.status]}</span>
+        {trace.attempt && <span className="ml-2 text-[#b7bfdc]">{trace.attempt === 2 ? '보정 재요청 2/2' : '첫 요청'}</span>}
         {trace.decision && <span className="ml-2 font-mono text-[#adc9bb]">{trace.decision.action}</span>}
         {trace.durationMs !== undefined && <span className="ml-2 text-[#9bb5a7]">{(trace.durationMs / 1000).toFixed(1)}초</span>}
+        {showReason && trace.result && <span className={`mt-1 block break-words leading-relaxed ${TRACE_COLORS[trace.status]}`}>{trace.result}</span>}
       </summary>
       <div className="mt-2 space-y-2 text-xs text-[#c8dbd0]">
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#94afa0]">
           <span>모델: {trace.model}</span>
           {trace.promptTokens !== undefined && <span>입력 {trace.promptTokens} 토큰</span>}
           {trace.outputTokens !== undefined && <span>출력 {trace.outputTokens} 토큰</span>}
+          {trace.protocol && <span>응답 형식: {trace.protocol}</span>}
           <span className="break-all">요청: {trace.id}</span>
         </div>
+        {trace.retryOf && (
+          <p className="break-words rounded-lg border border-[#6b79a8]/30 bg-[#28304b]/30 px-2.5 py-2 text-[11px] leading-relaxed text-[#c1c8e5]">
+            앞선 거절 이유를 전달한 보정 재요청입니다. 첫 요청 기록은 그대로 보관합니다.
+            <span className="mt-1 block break-all">첫 요청: {trace.retryOf}</span>
+          </p>
+        )}
         <div className={`rounded-lg bg-black/20 px-2.5 py-2 ${TRACE_COLORS[trace.status]}`}>
           <span className="font-semibold">{trace.status === 'applied' ? '실제 실행 결과' : '처리 결과'}: </span>
           {trace.result || (trace.status === 'pending' ? 'Ollama 응답을 기다리고 있습니다.' : TRACE_LABELS[trace.status])}
         </div>
+        {trace.choiceId !== undefined && (
+          <div className="rounded-lg bg-black/20 px-2.5 py-2">
+            <span className="font-semibold">모델이 고른 선택 ID: </span><code className="break-all">{trace.choiceId}</code>
+            {trace.offeredChoices && !selectedChoice && <p className="mt-1 text-[#f4c977]">이 요청에서 제공한 후보에 없는 ID입니다.</p>}
+            {selectedChoice && !trace.decision && <pre className={codeClass}>{JSON.stringify(selectedChoice, null, 2)}</pre>}
+          </div>
+        )}
         {trace.decision && (
           <details>
-            <summary className="cursor-pointer">{trace.status === 'applied' ? '실행한 모델 결정' : '모델이 제안한 결정'}</summary>
+            <summary className="cursor-pointer">{selectionProtocol
+              ? `선택에서 해석한 행동 · ${trace.status === 'applied' ? '실행됨' : '미실행'}`
+              : trace.status === 'applied' ? '실행한 모델 결정' : '모델이 제안한 결정'}</summary>
             <pre className={codeClass}>{JSON.stringify(trace.decision, null, 2)}</pre>
+          </details>
+        )}
+        {trace.offeredChoices && (
+          <details>
+            <summary className="cursor-pointer">이 요청에 제공한 행동 후보 · {trace.offeredChoices.length}개</summary>
+            <p className="mt-1 text-[11px] leading-relaxed text-[#94afa0]">후보의 좌표와 인자는 앱이 계산합니다. 모델은 그중 선택 ID를 고르고 문구와 기억을 작성합니다. 실행 직전 세계 상태로 다시 검증합니다.</p>
+            <pre className={codeClass}>{JSON.stringify(trace.offeredChoices, null, 2)}</pre>
           </details>
         )}
         <details>
@@ -87,6 +115,10 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
   const timeout = Number(timeoutSeconds);
   const valid = Boolean(model.trim() && endpoint.trim() && Number.isFinite(timeout) && timeout >= 5 && timeout <= 180);
   const changed = model.trim() !== settings.model || endpoint.trim() !== settings.endpoint || timeout * 1000 !== settings.timeoutMs;
+  const counts = traces.reduce<Record<AiTrace['status'], number>>((total, trace) => {
+    total[trace.status] += 1;
+    return total;
+  }, { pending: 0, applied: 0, rejected: 0, error: 0, cancelled: 0 });
   const exportTraces = () => {
     const data = JSON.stringify({ exportedAt: new Date().toISOString(), settingsAtExport: settings, traces }, null, 2);
     const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
@@ -126,16 +158,17 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
             <Save className="h-3.5 w-3.5" /> 설정 저장
           </button>
         </div>
-        <p className="text-[11px] leading-relaxed text-[#9bb3a6]">세 주민은 같은 모델을 사용하며 각자 기억을 유지합니다. 추론 요청은 순서대로 실행되고, 응답을 검증한 뒤 세계에 적용합니다. 설정을 저장하면 관찰과 대기 중인 요청이 정지됩니다.</p>
+        <p className="text-[11px] leading-relaxed text-[#9bb3a6]">세 주민은 같은 모델을 사용하며 각자 기억을 유지합니다. 앱이 제시한 후보에서 모델이 행동을 고르고 문구를 작성합니다. 요청은 순서대로 검증·실행합니다. 설정을 저장하면 관찰과 대기 중인 요청이 정지됩니다.</p>
       </form>
 
-      <details className="rounded-xl border border-white/10 bg-[#0d1611] px-3 py-2" open={traces.length === 0 || status.phase === 'error'}>
+      <details className="rounded-xl border border-white/10 bg-[#0d1611] px-3 py-2" open={traces.length === 0 || (status.phase === 'error' && traces.at(-1)?.status === 'error')}>
         <summary className="cursor-pointer text-xs font-medium text-[#cde6d8]">로컬 Ollama 실행 안내</summary>
         <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-[#a9c5b5]">
-          <p>앱 개발 서버를 실행하는 컴퓨터에서 모델을 내려받고 Ollama 서버를 실행하세요. Ollama가 이미 실행 중이면 다시 시작할 필요가 없습니다.</p>
-          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama pull qwen3:0.6b\nollama serve'}</pre>
+          <p>앱 개발 서버를 실행하는 컴퓨터에서 Ollama를 준비하세요. Ollama가 이미 실행 중이면 그대로 사용하고, 실행 중이 아니면 서버를 켜 둔 뒤 다른 터미널에서 모델을 내려받으세요.</p>
+          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b'}</pre>
           <p>기본 주소 <code>/ollama/api/chat</code>은 개발 서버의 로컬 Ollama 프록시를 사용합니다. 준비되면 자율 관찰 탭의 <strong>관찰 시작</strong> 또는 <strong>모델 1회</strong>를 누르세요.</p>
-          <p>연결 실패나 잘못된 답변은 기록에 표시됩니다. 실패한 결정을 대신 만들어 실행하지 않습니다.</p>
+          <p>연결 실패는 관찰을 정지시킵니다. 모델 결정이 거절되면 이유를 전달해 한 번만 보정 요청하고, 두 응답을 각각 기록합니다. 실패한 결정을 대신 만들어 실행하지 않습니다.</p>
+          <p><strong>모델 1회</strong>는 한 턴 판단이며 보정 요청을 포함해 모델을 최대 두 번 호출합니다. 최초·보정 응답이 모두 거절된 턴이 3회 연속이면 관찰과 대기 요청을 정지합니다.</p>
         </div>
       </details>
 
@@ -144,6 +177,16 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
         <button type="button" onClick={exportTraces} disabled={traces.length === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-[#bed8c9] hover:bg-white/5 disabled:opacity-40">
           <Download className="h-3.5 w-3.5" /> JSON 내보내기
         </button>
+      </div>
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="보관 중인 요청 처리 현황">
+          <span className={TRACE_COLORS.applied}>실행 {counts.applied}</span>
+          <span className={TRACE_COLORS.rejected}>거절 {counts.rejected}</span>
+          <span className={TRACE_COLORS.error}>오류 {counts.error}</span>
+          <span className={TRACE_COLORS.cancelled}>취소 {counts.cancelled}</span>
+          {counts.pending > 0 && <span className={TRACE_COLORS.pending}>응답 대기 {counts.pending}</span>}
+        </div>
+        <p className="text-[11px] leading-relaxed text-[#94afa0]">보관 중인 최근 100건 기준이며 보정 재요청도 별도로 셉니다. 실행은 검증을 통과해 반영됐다는 뜻이며, 내용의 품질 평가는 아닙니다.</p>
       </div>
       <div className="space-y-2">
         {traces.length === 0 ? <p className="py-2 text-center text-xs text-[#8ca798]">아직 모델 요청이 없습니다. 요청할 때마다 입력, 응답 원문과 실행 결과가 여기에 기록됩니다.</p> : [...traces].reverse().map((trace) => <TraceEntry key={trace.id} trace={trace} />)}

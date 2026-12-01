@@ -175,8 +175,7 @@ export async function requestOllamaChat(request: OllamaChatRequest): Promise<Oll
       !payload.model.trim() ||
       !isObject(payload.message) ||
       payload.message.role !== 'assistant' ||
-      typeof payload.message.content !== 'string' ||
-      !payload.message.content.trim()
+      typeof payload.message.content !== 'string'
     ) {
       throw new OllamaRequestError(
         'invalid_response',

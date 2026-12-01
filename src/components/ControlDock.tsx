@@ -535,7 +535,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     onClick={onStepOnce}
                     disabled={aiBusy || queuedRequestCount > 0}
                     className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="다음 주민의 결정을 Ollama에 한 번 요청합니다"
+                    title="다음 주민이 한 턴 판단합니다. 거절되면 보정 요청 1회를 추가해 모델을 최대 2번 호출합니다."
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                     <span>모델 1회</span>

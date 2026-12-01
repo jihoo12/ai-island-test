@@ -4,17 +4,16 @@ import { ResidentAgentRunner } from '../src/ai/residentAgent.ts';
 import { OllamaRequestError } from '../src/ai/ollamaClient.ts';
 import type { OllamaChatRequest, OllamaChatResult, requestOllamaChat } from '../src/ai/ollamaClient.ts';
 import { createInitialWorld } from '../src/sim/sandboxEngine.ts';
-import type { AiRuntimeStatus, AiSettings, AiTrace, ResidentDecision } from '../src/types/ai.ts';
+import type { AiRuntimeStatus, AiSettings, AiTrace } from '../src/types/ai.ts';
 import type { IslandWorldState } from '../src/types/sandbox.ts';
 
 const settings: AiSettings = { model: 'qwen3:0.6b', endpoint: '/ollama/api/chat', timeoutMs: 5_000 };
 const options = { aiBuildPace: 'relaxed' as const };
-const decision = (changes: Partial<ResidentDecision> = {}): ResidentDecision => ({
-  action: 'wait', x: null, y: null, item: null, target: null, text: '', memory: '', ...changes,
-});
+type ModelSelection = { choice: string; text: string; memory: string };
+const selection = (choice = 'wait', text = '', memory = ''): ModelSelection => ({ choice, text, memory });
 
 /** Tests inject model replies. This helper does not perform Ollama inference. */
-function reply(value: ResidentDecision | string): OllamaChatResult {
+function reply(value: ModelSelection | string): OllamaChatResult {
   const content = typeof value === 'string' ? value : JSON.stringify(value);
   return {
     content,
@@ -27,15 +26,19 @@ function reply(value: ResidentDecision | string): OllamaChatResult {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
+  const promise = new Promise<T>((yes) => { resolve = yes; });
+  return { promise, resolve };
 }
 
 function harness(request: typeof requestOllamaChat) {
   let world = createInitialWorld(42, 12);
+  world.board = world.board.map((row) => row.map((tile) => ({
+    ...tile, biome: 'meadow', item: '', structure: '', text: '', blocks: undefined,
+  })));
+  world.actors = world.actors.map((actor, index) => ({
+    ...actor, x: 5 + index, y: 5, prevX: 5 + index, prevY: 5, lastBuiltAt: 0,
+  }));
   world.lastAiBuildAt = 0;
-  world.actors.forEach((actor) => { actor.lastBuiltAt = 0; });
   const traces: AiTrace[] = [];
   const statuses: AiRuntimeStatus[] = [];
   const sounds: string[] = [];
@@ -57,6 +60,14 @@ function harness(request: typeof requestOllamaChat) {
   };
 }
 
+function withoutFeedback(world: IslandWorldState): IslandWorldState {
+  return { ...world, actors: world.actors.map((actor) => ({ ...actor, lastFeedback: undefined })) };
+}
+
+function completedTraces(h: ReturnType<typeof harness>): AiTrace[] {
+  return h.traces.filter((trace) => trace.status !== 'pending');
+}
+
 test('single-flight scheduling starts exactly one inference and refuses another while busy', async () => {
   const pending = deferred<OllamaChatResult>();
   let calls = 0;
@@ -66,80 +77,139 @@ test('single-flight scheduling starts exactly one inference and refuses another 
   assert.equal(await h.runner.run('Mugi', settings, options), 'busy');
   assert.equal(calls, 1);
   assert.equal(h.world.step, 0);
-  pending.resolve(reply(decision()));
+  pending.resolve(reply(selection()));
   assert.equal(await first, 'applied');
   assert.equal(h.runner.busy, false);
   assert.equal(h.world.step, 1);
 });
 
-test('a failed real-transport boundary leaves world, speech, and step unchanged', async () => {
-  const raw = '{"error":"Ollama is offline"}';
-  const h = harness(async () => {
-    throw new OllamaRequestError('network', 'Ollama is offline', { rawResponse: raw, elapsedMs: 42 });
-  });
-  const initial = structuredClone(h.world);
-  assert.equal(await h.runner.run('Nori', settings, options), 'error');
-  assert.deepEqual(h.world, initial);
-  assert.equal(h.updates, 0);
-  assert.deepEqual(h.sounds, []);
-  assert.equal(h.runner.busy, false);
-  assert.equal(h.statuses.at(-1)?.phase, 'error');
-  assert.equal(h.traces.at(-1)?.rawResponse, raw);
-  assert.equal(h.traces.at(-1)?.status, 'error');
-});
-
-test('malformed model JSON is rejected with private feedback and preserved raw evidence', async () => {
-  const output = reply('not valid JSON');
-  const h = harness(async () => output);
-  const before = structuredClone(h.world);
-  assert.equal(await h.runner.run('Mugi', settings, options), 'rejected');
-  assert.deepEqual(h.world.board, before.board);
-  assert.deepEqual(h.world.speechHistory, before.speechHistory);
-  assert.equal(h.world.step, before.step);
-  assert.ok(h.world.actors.find((actor) => actor.name === 'Mugi')?.lastFeedback);
-  assert.equal(h.world.actors.find((actor) => actor.name === 'Nori')?.lastFeedback, undefined);
-  const trace = h.traces.at(-1)!;
-  assert.equal(trace.rawResponse, output.rawResponse);
-  assert.equal(trace.response, output.content);
-  assert.equal(trace.status, 'rejected');
-  assert.equal(trace.decision, undefined);
-  assert.deepEqual(h.sounds, []);
-});
-
-test('unknown model action cannot fall back to walking, dialogue, or a build', async () => {
-  const content = JSON.stringify({ ...decision(), action: 'invent_new_action' });
-  const h = harness(async () => reply(content));
-  const before = structuredClone(h.world);
-  assert.equal(await h.runner.run('Sora', settings, options), 'rejected');
-  assert.deepEqual(h.world.board, before.board);
-  assert.deepEqual(h.world.speechHistory, before.speechHistory);
-  assert.deepEqual(h.world.logs, before.logs);
-  assert.equal(h.world.step, 0);
-  for (const actor of h.world.actors) {
-    const original = before.actors.find((candidate) => candidate.name === actor.name)!;
-    assert.equal(actor.x, original.x);
-    assert.equal(actor.y, original.y);
-    assert.deepEqual(actor.bag, original.bag);
+test('transport errors leave the world unchanged and never trigger a corrective request', async (t) => {
+  for (const code of ['network', 'timeout', 'invalid_response'] as const) {
+    await t.test(code, async () => {
+      const raw = '{"error":"Ollama transport failed"}';
+      let calls = 0;
+      const h = harness(async () => {
+        calls++;
+        throw new OllamaRequestError(code, 'Ollama transport failed', { rawResponse: raw, elapsedMs: 42 });
+      });
+      const initial = structuredClone(h.world);
+      assert.equal(await h.runner.run('Nori', settings, options), 'error');
+      assert.equal(calls, 1);
+      assert.deepEqual(h.world, initial);
+      assert.equal(h.updates, 0);
+      assert.deepEqual(h.sounds, []);
+      assert.equal(h.runner.busy, false);
+      assert.equal(h.statuses.at(-1)?.phase, 'error');
+      assert.equal(h.traces.at(-1)?.rawResponse, raw);
+      assert.equal(h.traces.at(-1)?.status, 'error');
+      assert.equal(h.statuses.at(-1)?.completed, 0);
+    });
   }
 });
 
-test('an accepted speech decision uses the model text and records its original output', async () => {
-  const text = '이 작은 섬에서 나무를 모아 볼래요.';
-  const authored = decision({ action: 'say', target: '모두', text, memory: 'Remember the beach.' });
-  const output = reply(authored);
-  const h = harness(async () => output);
+test('two malformed replies are separately rejected with private feedback and original evidence', async () => {
+  const output = reply('not valid JSON');
+  let calls = 0;
+  const h = harness(async () => { calls++; return output; });
+  const before = structuredClone(h.world);
+  assert.equal(await h.runner.run('Mugi', settings, options), 'rejected');
+  assert.equal(calls, 2);
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  assert.ok(h.world.actors.find((actor) => actor.name === 'Mugi')?.lastFeedback);
+  assert.equal(h.world.actors.find((actor) => actor.name === 'Nori')?.lastFeedback, undefined);
+  const traces = completedTraces(h);
+  assert.equal(traces.length, 2);
+  assert.notEqual(traces[0].id, traces[1].id);
+  assert.equal(traces[1].retryOf, traces[0].id);
+  assert.deepEqual(traces.map((trace) => trace.attempt), [1, 2]);
+  for (const trace of traces) {
+    assert.equal(trace.protocol, 'legal-choice-v1');
+    assert.ok(trace.offeredChoices?.length);
+    assert.equal(trace.rawResponse, output.rawResponse);
+    assert.equal(trace.response, output.content);
+    assert.equal(trace.status, 'rejected');
+    assert.equal(trace.decision, undefined);
+  }
+  assert.deepEqual(h.sounds, []);
+  assert.equal(h.statuses.at(-1)?.completed, 2);
+});
+
+test('unknown choices cannot fall back to walking, dialogue, or construction', async () => {
+  const h = harness(async () => reply(selection('invent_new_action')));
+  const before = structuredClone(h.world);
+  assert.equal(await h.runner.run('Sora', settings, options), 'rejected');
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  assert.equal(completedTraces(h).length, 2);
+  assert.ok(completedTraces(h).every((trace) => trace.choiceId === 'invent_new_action'));
+  assert.equal(h.traces.at(-1)?.input.includes('invent_new_action'), false);
+});
+
+test('blank content, blank speech, and copied protocol text receive at most one correction', async (t) => {
+  const examples = [
+    '', '  \n',
+    JSON.stringify(selection('say:모두', ' ')),
+    JSON.stringify(selection('say:모두', 'sign requires text (max64).')),
+  ];
+  for (const content of examples) {
+    await t.test(JSON.stringify(content), async () => {
+      let calls = 0;
+      const h = harness(async () => { calls++; return reply(content); });
+      const before = structuredClone(h.world);
+      assert.equal(await h.runner.run('Nori', settings, options), 'rejected');
+      assert.equal(calls, 2);
+      assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+      assert.ok(completedTraces(h).every((trace) => trace.response === content && trace.status === 'rejected'));
+    });
+  }
+});
+
+test('a corrective model response applies once while the first rejected trace remains visible', async () => {
+  const text = '함께 나무를 모으러 가자.';
+  const first = reply(selection('not-an-offered-choice'));
+  const second = reply(selection('say:모두', text));
+  const requests: OllamaChatRequest[] = [];
+  const h = harness(async (request) => {
+    requests.push(request);
+    return requests.length === 1 ? first : second;
+  });
   assert.equal(await h.runner.run('Nori', settings, options), 'applied');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].signal, requests[1].signal);
   assert.equal(h.world.step, 1);
   assert.equal(h.world.speechHistory.length, 1);
   assert.equal(h.world.speechHistory[0].text, text);
+  const traces = completedTraces(h);
+  assert.deepEqual(traces.map((trace) => trace.status), ['rejected', 'applied']);
+  assert.deepEqual(traces.map((trace) => trace.response), [first.content, second.content]);
+  assert.deepEqual(traces.map((trace) => trace.rawResponse), [first.rawResponse, second.rawResponse]);
+  assert.equal(traces[1].retryOf, traces[0].id);
+  assert.equal(h.statuses.at(-1)?.completed, 2);
+  const secondPrompt = JSON.stringify(requests[1].messages);
+  assert.match(secondPrompt, /correction/);
+  assert.equal(secondPrompt.includes('not-an-offered-choice'), false);
+});
+
+test('an accepted speech choice records exact model text, selection, and resolved arguments', async () => {
+  const text = '이 작은 섬에서 나무를 모아 볼래요.';
+  const memory = 'Remember the beach.';
+  const output = reply(selection('say:모두', text, memory));
+  let requested: OllamaChatRequest | undefined;
+  const h = harness(async (request) => { requested = request; return output; });
+  assert.equal(await h.runner.run('Nori', settings, options), 'applied');
+  assert.equal(h.world.step, 1);
+  assert.equal(h.world.speechHistory[0].text, text);
   assert.equal(h.world.speechHistory[0].speaker, 'Nori');
   const trace = h.traces.at(-1)!;
-  assert.equal(trace.status, 'applied');
-  assert.deepEqual(trace.decision, authored);
+  assert.equal(trace.choiceId, 'say:모두');
+  assert.deepEqual(trace.decision, { action: 'say', x: null, y: null, item: null, target: '모두', text, memory });
   assert.equal(trace.response, output.content);
   assert.equal(trace.rawResponse, output.rawResponse);
   assert.equal(trace.promptTokens, 120);
   assert.equal(trace.outputTokens, 30);
+  assert.equal(trace.attempt, 1);
+  assert.equal(trace.retryOf, undefined);
+  assert.deepEqual((requested!.schema.properties as Record<string, { enum?: string[] }>).choice.enum,
+    trace.offeredChoices?.map((choice) => choice.id));
   assert.equal(h.statuses.at(-1)?.completed, 1);
 });
 
@@ -153,7 +223,7 @@ test('optional audio failure cannot relabel an already executed action as reject
     onTrace: (trace) => { traces.push(trace); },
     onStatus: () => {},
     onSound: () => { throw new Error('AudioContext unavailable'); },
-    request: async () => reply(decision({ action: 'say', target: '모두', text })),
+    request: async () => reply(selection('say:모두', text)),
   });
   assert.equal(await runner.run('Nori', settings, options), 'applied');
   assert.equal(world.step, 1);
@@ -167,7 +237,7 @@ test('resident memory affects only that resident’s next prompt', async () => {
   const secret = 'nori_private_memory_7b9c';
   const h = harness(async (request) => {
     requests.push(structuredClone({ ...request, signal: undefined }));
-    return reply(decision({ memory: requests.length === 1 ? secret : '' }));
+    return reply(selection('wait', '', requests.length === 1 ? secret : ''));
   });
   assert.equal(await h.runner.run('Nori', settings, options), 'applied');
   assert.equal(await h.runner.run('Mugi', settings, options), 'applied');
@@ -180,20 +250,46 @@ test('resident memory affects only that resident’s next prompt', async () => {
 test('cancelling an inference prevents a late successful response from changing anything', async () => {
   const pending = deferred<OllamaChatResult>();
   let signal: AbortSignal | undefined;
-  const h = harness(async (request) => { signal = request.signal; return pending.promise; });
+  let calls = 0;
+  const h = harness(async (request) => { calls++; signal = request.signal; return pending.promise; });
   const before = structuredClone(h.world);
   const run = h.runner.run('Nori', settings, options);
   h.runner.cancel();
   assert.equal(signal?.aborted, true);
   assert.equal(h.runner.busy, false);
-  pending.resolve(reply(decision({ action: 'say', target: '모두', text: 'Late answer.' })));
+  pending.resolve(reply(selection('say:모두', 'Late answer.')));
   assert.equal(await run, 'cancelled');
+  assert.equal(calls, 1);
   assert.deepEqual(h.world, before);
   assert.equal(h.traces.at(-1)?.status, 'cancelled');
   assert.equal(h.statuses.at(-1)?.phase, 'stopped');
 });
 
-test('a cancelled request finishing during a new request cannot overwrite the new run', async () => {
+test('cancelling the corrective request preserves the first rejection and ignores its late answer', async () => {
+  const pending = deferred<OllamaChatResult>();
+  const correctionStarted = deferred<OllamaChatRequest>();
+  let calls = 0;
+  const h = harness(async (request) => {
+    if (++calls === 1) return reply('bad JSON');
+    correctionStarted.resolve(request);
+    return pending.promise;
+  });
+  const run = h.runner.run('Nori', settings, options);
+  const correctiveRequest = await correctionStarted.promise;
+  assert.equal(h.runner.busy, true);
+  assert.equal(await h.runner.run('Mugi', settings, options), 'busy');
+  const beforeCancel = structuredClone(h.world);
+  h.runner.cancel();
+  assert.equal(correctiveRequest.signal?.aborted, true);
+  pending.resolve(reply(selection('say:모두', 'A late correction.')));
+  assert.equal(await run, 'cancelled');
+  assert.equal(calls, 2);
+  assert.deepEqual(h.world, beforeCancel);
+  assert.deepEqual(completedTraces(h).map((trace) => trace.status), ['rejected', 'cancelled']);
+  assert.equal(h.statuses.at(-1)?.completed, 1);
+});
+
+test('a cancelled request finishing during a new run cannot overwrite the new run', async () => {
   const old = deferred<OllamaChatResult>();
   const current = deferred<OllamaChatResult>();
   let calls = 0;
@@ -202,54 +298,107 @@ test('a cancelled request finishing during a new request cannot overwrite the ne
   h.runner.cancel();
   const second = h.runner.run('Sora', settings, options);
   const currentTraceId = h.traces.at(-1)?.id;
-  old.resolve(reply(decision({ action: 'say', target: '모두', text: 'Stale answer.' })));
+  old.resolve(reply(selection('say:모두', 'Stale answer.')));
   assert.equal(await first, 'cancelled');
   assert.equal(h.runner.busy, true);
   assert.equal(h.world.step, 0);
   assert.equal(h.traces.at(-1)?.id, currentTraceId);
   assert.equal(h.statuses.at(-1)?.resident, 'Sora');
-  assert.equal(h.statuses.at(-1)?.phase, 'thinking');
-  current.resolve(reply(decision()));
+  current.resolve(reply(selection()));
   assert.equal(await second, 'applied');
   assert.equal(h.world.step, 1);
   assert.equal(h.world.speechHistory.length, 0);
-  assert.equal(h.traces.at(-1)?.resident, 'Sora');
   assert.equal(h.statuses.at(-1)?.completed, 1);
 });
 
-test('resource validation uses the current world after a pending prompt becomes stale', async () => {
+test('resource revalidation rejects stale arguments and refreshes the correction catalog', async () => {
   const pending = deferred<OllamaChatResult>();
-  let promptedStone: number | undefined;
-  const h = harness(async (request) => {
-    promptedStone = JSON.parse(request.messages.find((message) => message.role === 'user')!.content).self.bag.stone;
-    return pending.promise;
-  });
-  const giver = h.world.actors.find((actor) => actor.name === 'Nori')!;
-  h.replaceWorld({
-    ...h.world,
-    actors: h.world.actors.map((actor) => actor.name === 'Mugi'
-      ? { ...actor, x: giver.x + 1, y: giver.y }
-      : actor),
-  });
-  const beforeStone = h.world.actors.find((actor) => actor.name === 'Nori')!.bag.stone;
-  assert.ok(beforeStone > 0);
+  let calls = 0;
+  const h = harness(async () => ++calls === 1 ? pending.promise : reply(selection('give:stone:Mugi')));
   const run = h.runner.run('Nori', settings, options);
-  assert.equal(promptedStone, beforeStone);
+  assert.ok(h.traces[0].offeredChoices?.some((choice) => choice.id === 'give:stone:Mugi'));
   h.replaceWorld({
     ...h.world,
     actors: h.world.actors.map((actor) => actor.name === 'Nori'
-      ? { ...actor, bag: { ...actor.bag, stone: 0 } }
-      : actor),
+      ? { ...actor, bag: { ...actor.bag, stone: 0 } } : actor),
   });
   const before = structuredClone(h.world);
-  pending.resolve(reply(decision({ action: 'give', item: 'stone', target: 'Mugi' })));
+  pending.resolve(reply(selection('give:stone:Mugi')));
   assert.equal(await run, 'rejected');
-  assert.equal(h.world.step, 0);
-  assert.deepEqual(h.world.speechHistory, before.speechHistory);
-  assert.deepEqual(h.world.board, before.board);
-  for (const actor of h.world.actors) {
-    assert.deepEqual(actor.bag, before.actors.find((candidate) => candidate.name === actor.name)!.bag);
-  }
-  assert.equal(h.traces.at(-1)?.status, 'rejected');
-  assert.match(h.traces.at(-1)?.result ?? '', /not enough stone/i);
+  assert.equal(calls, 2);
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  const traces = completedTraces(h);
+  assert.match(traces[0].result ?? '', /not enough stone/i);
+  assert.equal(traces[0].decision?.item, 'stone');
+  assert.equal(traces[1].offeredChoices?.some((choice) => choice.id === 'give:stone:Mugi'), false);
+  assert.equal(traces[1].decision, undefined);
+  assert.match(traces[1].result ?? '', /not offered/i);
+});
+
+test('a stale selected tile is never retargeted to another newly available resource', async () => {
+  const pending = deferred<OllamaChatResult>();
+  let calls = 0;
+  const h = harness(async () => ++calls === 1 ? pending.promise : reply(selection('gather:4:5')));
+  h.world.board[5][4].item = 'wood';
+  const run = h.runner.run('Nori', settings, options);
+  assert.ok(h.traces[0].offeredChoices?.some((choice) => choice.id === 'gather:4:5'));
+  const updated = structuredClone(h.world);
+  updated.board[5][4].item = '';
+  updated.board[6][5].item = 'stone';
+  h.replaceWorld(updated);
+  const before = structuredClone(h.world);
+  pending.resolve(reply(selection('gather:4:5')));
+  assert.equal(await run, 'rejected');
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  const traces = completedTraces(h);
+  assert.equal(traces[0].decision?.x, 4);
+  assert.equal(traces[0].decision?.y, 5);
+  assert.equal(traces[1].offeredChoices?.some((choice) => choice.id === 'gather:4:5'), false);
+  assert.ok(traces[1].offeredChoices?.some((choice) => choice.id === 'gather:5:6'));
+  assert.equal(h.world.board[6][5].item, 'stone');
+});
+
+test('a transport failure on the correction stops after two requests with both traces retained', async () => {
+  let calls = 0;
+  const h = harness(async () => {
+    if (++calls === 1) return reply('malformed');
+    throw new OllamaRequestError('timeout', 'Timed out.');
+  });
+  const before = structuredClone(h.world);
+  assert.equal(await h.runner.run('Nori', settings, options), 'error');
+  assert.equal(calls, 2);
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  assert.deepEqual(completedTraces(h).map((trace) => trace.status), ['rejected', 'error']);
+  assert.equal(h.statuses.at(-1)?.completed, 1);
+});
+
+test('three consecutively rejected turns stop after six requests and an explicit restart gets a fresh budget', async () => {
+  let calls = 0;
+  const h = harness(async () => { calls++; return reply(selection('unknown')); });
+  const before = structuredClone(h.world);
+  assert.equal(await h.runner.run('Nori', settings, options), 'rejected');
+  assert.equal(await h.runner.run('Mugi', settings, options), 'rejected');
+  assert.equal(await h.runner.run('Sora', settings, options), 'blocked');
+  assert.equal(calls, 6);
+  assert.equal(completedTraces(h).length, 6);
+  assert.ok(completedTraces(h).every((trace) => trace.status === 'rejected'));
+  assert.deepEqual(withoutFeedback(h.world), withoutFeedback(before));
+  assert.equal(h.statuses.at(-1)?.phase, 'error');
+  assert.equal(h.statuses.at(-1)?.completed, 6);
+  assert.match(h.statuses.at(-1)?.error ?? '', /3턴/);
+  assert.equal(await h.runner.run('Nori', settings, options), 'rejected');
+  assert.equal(calls, 8);
+});
+
+test('an applied turn resets the consecutive rejection streak', async () => {
+  let accept = false;
+  const h = harness(async () => reply(selection(accept ? 'wait' : 'unknown')));
+  assert.equal(await h.runner.run('Nori', settings, options), 'rejected');
+  assert.equal(await h.runner.run('Mugi', settings, options), 'rejected');
+  accept = true;
+  assert.equal(await h.runner.run('Sora', settings, options), 'applied');
+  accept = false;
+  assert.equal(await h.runner.run('Nori', settings, options), 'rejected');
+  assert.equal(h.world.step, 1);
+  assert.equal(h.statuses.at(-1)?.phase, 'ready');
 });
