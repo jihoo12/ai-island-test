@@ -7,8 +7,8 @@ function trace(model: string, status: AiTrace['status'], attempt: 1 | 2 = 1): Ai
   return { id: 'trace', model, status, resident: 'Nori', at: 0, input: '', attempt };
 }
 
-test('presets keep Qwen3 0.6B available and add the exact 4B tag', () => {
-  assert.deepEqual(MODEL_PRESETS.map((p) => p.model), ['qwen3:0.6b', 'qwen3:4b']);
+test('presets keep both Qwen3 tags and add Gemma 3 at the same size', () => {
+  assert.deepEqual(MODEL_PRESETS.map((p) => p.model), ['qwen3:0.6b', 'qwen3:4b', 'gemma3:4b']);
 });
 
 test('each trace is counted under its request model, including retries and custom tags', () => {

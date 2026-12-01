@@ -467,3 +467,20 @@ test('cancellation during category generation suppresses the second stage', asyn
   assert.equal(h.world.step, 0);
   assert.equal(completedTraces(h).at(-1)?.status, 'cancelled');
 });
+
+test('the Gemma preset uses Gemma for both stages without changing endpoint or falling back', async () => {
+  let call = 0;
+  const model = 'gemma3:4b';
+  const h = harness(async (req) => {
+    assert.equal(req.model, model);
+    assert.equal(req.endpoint, settings.endpoint);
+    assert.equal(req.timeoutMs, settings.timeoutMs);
+    const output = ++call === 1 ? reply('{"category":"social"}') : reply(selection('say:모두', '같이 바다를 볼까요?'));
+    return { ...output, model: req.model };
+  });
+  assert.equal(await h.runner.run('Nori', { ...twoStageSettings, model }, options), 'applied');
+  assert.equal(call, 2);
+  const log = completedTraces(h).at(-1);
+  assert.equal(log?.model, model);
+  assert.equal(log?.category?.model, model);
+});

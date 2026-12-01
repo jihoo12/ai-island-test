@@ -154,7 +154,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
           onChangeSettings({ model: model.trim(), endpoint: endpoint.trim(), timeoutMs: timeout * 1000, selectionMode });
         }}
       >
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Qwen3 모델 선택">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="비교 모델 선택">
           {MODEL_PRESETS.map((preset) => (
             <button
               key={preset.model}
@@ -201,7 +201,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
         <summary className="cursor-pointer text-xs font-medium text-[#cde6d8]">로컬 Ollama 실행 안내</summary>
         <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-[#a9c5b5]">
           <p>앱 개발 서버를 실행하는 컴퓨터에서 Ollama를 준비하세요. Ollama가 이미 실행 중이면 그대로 사용하고, 실행 중이 아니면 서버를 켜 둔 뒤 다른 터미널에서 모델을 내려받으세요.</p>
-          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b\n# 4B 비교 시 추가로\nollama pull qwen3:4b'}</pre>
+          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b\n# 4B 비교 시 추가로\nollama pull qwen3:4b\n# Gemma 3 4B 비교 시\nollama pull gemma3:4b'}</pre>
           <p>기본 주소 <code>/ollama/api/chat</code>은 개발 서버의 로컬 Ollama 프록시를 사용합니다. 준비되면 자율 관찰 탭의 <strong>관찰 시작</strong> 또는 <strong>모델 1회</strong>를 누르세요.</p>
           <p>연결 실패는 관찰을 정지시킵니다. 모델 결정이 거절되면 이유를 전달해 한 번만 보정 요청하고, 두 응답을 각각 기록합니다. 실패한 결정을 대신 만들어 실행하지 않습니다.</p>
           <p><strong>모델 1회</strong>는 한 턴 판단이며 보정까지 포함하면 한 번에 방식은 최대 2회, 두 단계 방식은 최대 4회 모델을 호출합니다. 최초·보정 응답이 모두 거절된 턴이 3회 연속이면 관찰과 대기 요청을 정지합니다.</p>
