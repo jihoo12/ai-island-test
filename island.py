@@ -5,6 +5,7 @@ import re
 
 TURNS = 10
 SHELTER_GOAL = 14
+BUILD_PROGRESS = 2
 NAMES = ("Nori", "Mugi", "Sora")
 SYSTEM = (
     "You are an islander in a turn-based game. Choose exactly one action from the menu "
@@ -65,7 +66,7 @@ class Island:
             agent.wood += 2
         elif action.kind == "build":
             agent.wood -= 2
-            self.shelter += 2
+            self.shelter += BUILD_PROGRESS
         elif action.kind == "share":
             agent.food -= 1
             self.agents[action.target].food += 1
@@ -91,20 +92,29 @@ def prompt_label(action):
     }.get(action.kind, action.label)
 
 
-def observation(world, name, choices):
+def observation(world, name, choices, *, hints=False):
     state = world.snapshot()
     stats = "; ".join(
         f"{a['name']}: food={a['food']}, wood={a['wood']}, missed meals={a['missed']}"
         for a in state["agents"]
     )
     menu = "\n".join(f"{i}. {prompt_label(action)}" for i, action in enumerate(choices, 1))
+    reminder = ""
+    if hints:
+        remaining_turns = TURNS - world.turn + 1
+        missing = max(0, SHELTER_GOAL - world.shelter)
+        builds = (missing + BUILD_PROGRESS - 1) // BUILD_PROGRESS
+        reminder = (
+            f"Planning hint: {remaining_turns} turns left before the storm (including this turn). "
+            f"The shelter needs {builds} more build actions.\n"
+        )
     return (
         f"You are {name}. Turn {world.turn} of {TURNS}. "
         f"The storm hits after turn {TURNS}.\n"
         f"Shelter: {world.shelter}/{SHELTER_GOAL} (shared). "
         "Everyone needs a completed shelter and at most 1 missed meal to survive. "
         "Each eats 1 food after turns 2, 4, 6, 8, 10.\n"
-        f"{stats}\nChoose one action:\n{menu}\nReturn one JSON object with the chosen menu number in the choice field."
+        f"{stats}\n{reminder}Choose one action:\n{menu}\nReturn one JSON object with the chosen menu number in the choice field."
     )
 
 
@@ -132,15 +142,16 @@ def parse_choice(raw, choices):
     return index
 
 
-def play(seed, policy, choose, emit, cancelled=lambda: False):
+def play(seed, policy, choose, emit, cancelled=lambda: False, *, hints=False):
     if policy not in ("model", "random"):
         raise ValueError("Unknown island policy")
+    hints = bool(hints and policy == "model")
     world = Island(seed)
     menu_rng = random.Random(f"menu:{seed}")
     baseline_rng = random.Random(f"baseline:{seed}")
     invalid = 0
     emit({"type": "island_state", "phase": "start", "seed": seed,
-          "policy": policy, **world.snapshot()})
+          "policy": policy, "hints": hints, **world.snapshot()})
     for turn in range(1, TURNS + 1):
         world.turn = turn
         emit({"type": "island_state", "phase": "turn", **world.snapshot()})
@@ -156,7 +167,7 @@ def play(seed, policy, choose, emit, cancelled=lambda: False):
                 index = baseline_rng.randrange(len(choices))
                 raw = str(index + 1)
             else:
-                raw = choose(name, observation(world, name, choices), len(choices))
+                raw = choose(name, observation(world, name, choices, hints=hints), len(choices))
                 index = parse_choice(raw, choices)
             if cancelled():
                 return None
@@ -175,7 +186,7 @@ def play(seed, policy, choose, emit, cancelled=lambda: False):
     survivors = [agent.name for agent in world.agents.values()
                  if world.shelter >= SHELTER_GOAL and agent.missed <= 1]
     result = {
-        "seed": seed, "policy": policy, "survivors": survivors,
+        "seed": seed, "policy": policy, "hints": hints, "survivors": survivors,
         "shelter_ready": world.shelter >= SHELTER_GOAL, "shares": world.shares,
         "invalid": invalid, "actions": TURNS * len(NAMES), **world.snapshot(),
     }

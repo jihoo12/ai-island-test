@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from island import Action, Island, NAMES, SHELTER_GOAL, parse_choice, play
+from island import Action, Island, NAMES, SHELTER_GOAL, observation, parse_choice, play
 
 
 class IslandTest(unittest.TestCase):
@@ -75,6 +75,26 @@ class IslandTest(unittest.TestCase):
         ]:
             with self.subTest(raw=raw):
                 self.assertEqual(parse_choice(raw, choices), expected)
+
+    def test_planning_hints_change_only_the_observation(self):
+        world = Island(42)
+        examples = [(1, 0, 10, 7), (7, 8, 4, 3), (10, 14, 1, 0)]
+        for turn, shelter, remaining, builds in examples:
+            world.turn, world.shelter = turn, shelter
+            choices = world.actions("Nori")
+            plain = observation(world, "Nori", choices)
+            hint = (f"Planning hint: {remaining} turns left before the storm (including this turn). "
+                    f"The shelter needs {builds} more build actions.\n")
+            self.assertNotIn("Planning hint:", plain)
+            self.assertEqual(observation(world, "Nori", choices, hints=True).replace(hint, ""), plain)
+
+        def run(hints):
+            trace = []
+            report = play(42, "model", lambda *_: '{"choice": 1}', trace.append, hints=hints)
+            self.assertEqual(report["hints"], hints)
+            return [event for event in trace if event["type"] == "island_action"]
+
+        self.assertEqual(run(False), run(True))
 
     def test_cli_random_reproducible_and_offline(self):
         cmd = [sys.executable, str(Path(__file__).with_name("swarm_test.py")), "--island",

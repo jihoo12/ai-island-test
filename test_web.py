@@ -213,10 +213,10 @@ class WebUITest(unittest.TestCase):
             self.assertEqual(payload["options"]["temperature"], 0)
             self.assertIn("You are voting", payload["messages"][0]["content"])
 
-    def post_island(self, policy, seed=42):
+    def post_island(self, policy, seed=42, hints=False):
         return urlopen(Request(
             self.url + "/api/island",
-            data=json.dumps({"policy": policy, "seed": seed}).encode(),
+            data=json.dumps({"policy": policy, "seed": seed, "hints": hints}).encode(),
             headers={"Content-Type": "application/json"},
         ), timeout=20)
 
@@ -227,21 +227,25 @@ class WebUITest(unittest.TestCase):
         self.assertIn("/api/island", html)
         before = len(self.requests)
         reports = []
-        for policy in ("random", "model"):
-            with self.post_island(policy) as response:
+        for policy, hints in (("random", False), ("model", False), ("model", True)):
+            with self.post_island(policy, hints=hints) as response:
                 self.assertIn("text/event-stream", response.headers["Content-Type"])
                 events = parse_sse(response.read().decode())
             self.assertEqual(events[0]["phase"], "start")
             self.assertEqual(events[-1]["type"], "island_complete")
+            self.assertIs(events[0]["hints"], hints)
+            self.assertIs(events[-1]["hints"], hints)
             actions = [e for e in events if e["type"] == "island_action"]
             self.assertEqual(len(actions), 30)
             self.assertTrue(all(e["action"] for e in actions))
             reports.append(events[0]["agents"])
             if policy == "random":
                 self.assertEqual(len(self.requests), before)
-        self.assertEqual(reports[0], reports[1])
+        self.assertTrue(all(start == reports[0] for start in reports))
         sent = self.requests[before:]
-        self.assertEqual(len(sent), 30)
+        self.assertEqual(len(sent), 60)
+        self.assertTrue(all('Planning hint:' not in d['messages'][1]['content'] for _, d in sent[:30]))
+        self.assertTrue(all('Planning hint:' in d['messages'][1]['content'] for _, d in sent[30:]))
         self.assertTrue(all(path == "/api/chat" and data["model"] == "qwen3:0.6b"
                             for path, data in sent))
         self.assertTrue(all(data["stream"] and data["think"] for _, data in sent))
@@ -250,10 +254,12 @@ class WebUITest(unittest.TestCase):
                             for _, data in sent))
 
     def test_island_rejects_invalid_parameters(self):
-        for policy, seed in (("bad", 42), ("model", True), ("model", -1)):
-            with self.subTest(policy=policy, seed=seed):
+        variants = [("bad", 42, False), ("model", True, False), ("model", -1, False),
+                    ("model", 42, "true"), ("random", 42, True)]
+        for policy, seed, hints in variants:
+            with self.subTest(policy=policy, seed=seed, hints=hints):
                 with self.assertRaises(HTTPError) as caught:
-                    self.post_island(policy, seed)
+                    self.post_island(policy, seed, hints)
                 self.assertEqual(caught.exception.code, 400)
 
     def test_empty_question_is_rejected(self):

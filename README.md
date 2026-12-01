@@ -34,10 +34,11 @@ python3 swarm_test.py --web --bind 0.0.0.0 --port 8080   # 같은 네트워크�
 
 ## 샌드박스 월드: 폭풍 전의 섬
 
-`python3 swarm_test.py --web`으로 실행하고 [섬 화면](http://127.0.0.1:8000/island)을 열어요. 세 에이전트의 식량과 나무, 대피소 진행, 실제 행동이 차례대로 보여요. 같은 시드로 **모델**과 **무작위**를 각각 실행하면 결과가 나란히 남아요. 무작위 모드는 Ollama 없이도 실행돼요.
+`python3 swarm_test.py --web`으로 실행하고 [섬 화면](http://127.0.0.1:8000/island)을 열어요. 세 에이전트의 식량과 나무, 대피소 진행, 실제 행동이 차례대로 보여요. 같은 시드로 **모델 · 힌트 끔**, **모델 · 힌트 켬**, **무작위**를 각각 실행하면 결과가 나란히 남아요. 힌트 켬은 모델에게 남은 턴(현재 턴 포함)과 대피소 완성에 필요한 건설 횟수만 추가로 알려줘요. 행동과 생존 규칙은 동일합니다. 무작위 모드는 Ollama 없이도 실행돼요.
 
 ```sh
 python3 swarm_test.py --island --seed 42
+python3 swarm_test.py --island --island-hints --seed 42
 python3 swarm_test.py --island random --seed 42
 python3 swarm_test.py --island --model qwen3:1.7b --seed 42 --json
 ```

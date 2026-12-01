@@ -891,7 +891,11 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
                 if policy not in ("model", "random"):
                     self.send_json(400, {"error": "Unknown island policy"})
                     return
-                self.stream_island(policy, seed)
+                hints = payload.get("hints", False)
+                if type(hints) is not bool or (hints and policy != "model"):
+                    self.send_json(400, {"error": "Hints must be a boolean and require model policy"})
+                    return
+                self.stream_island(policy, seed, hints)
                 return
             question = payload.get("question") if isinstance(payload, dict) else None
             if not isinstance(question, str) or not question.strip():
@@ -915,9 +919,9 @@ def serve(args, ask_swarm, answerer_temperatures, play_island):
 
             self.stream_events(run)
 
-        def stream_island(self, policy, seed):
+        def stream_island(self, policy, seed, hints):
             self.stream_events(lambda events, cancelled: play_island(
-                args, policy, seed, events.put, cancelled.is_set,
+                args, policy, seed, events.put, cancelled.is_set, hints=hints,
             ))
 
         def stream_events(self, run):

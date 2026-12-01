@@ -39,7 +39,7 @@ article div { margin-top: 6px; }
   <h1>폭풍 전의 섬</h1>
   <p class="muted">열 턴 뒤 폭풍이 온다. 셋이 나무를 모아 공동 대피소를 짓고, 짝수 턴마다 먹을 식량을 챙겨야 한다.</p>
   <form id="form" class="controls panel">
-    <label>행동 방식<select id="policy"><option value="model">Ollama 모델</option><option value="random">무작위</option></select></label>
+    <label>행동 방식<select id="policy"><option value="model">모델 · 힌트 끔</option><option value="model-hints">모델 · 힌트 켬</option><option value="random">무작위</option></select></label>
     <label>섬 시드<input id="seed" type="number" value="42" min="0" max="2147483647" required></label>
     <button class="primary" id="start" type="submit">시작</button>
     <button id="stop" type="button" disabled>중단</button>
@@ -51,14 +51,14 @@ article div { margin-top: 6px; }
     <div id="agents" class="agents"></div>
     <p id="status" role="status" class="muted"></p>
   </section>
-  <section class="panel"><h2>폭풍 결과</h2><div id="results" class="muted">같은 시드로 두 방식을 실행하면 결과를 나란히 볼 수 있어요.</div></section>
+  <section class="panel"><h2>폭풍 결과</h2><div id="results" class="muted">같은 시드로 힌트를 켠 판과 끈 판, 무작위 판의 결과를 나란히 볼 수 있어요.</div></section>
   <section class="panel"><h2>행동 기록</h2><ol id="log" role="log"></ol><details id="thinking" hidden><summary>현재 에이전트의 추론</summary><div id="reason"></div></details></section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 let controller = null;
 let previous = new Map();
-const mode = name => name === "model" ? "모델" : "무작위";
+const mode = row => row.policy === "random" ? "무작위" : `모델 · 힌트 ${row.hints ? "켬" : "끔"}`;
 function log(text) {
   const list = $("log");
   const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
@@ -96,10 +96,10 @@ function event(e) {
     log(`${e.turn}턴 식사 · ${e.hungry.length ? "굶음: " + e.hungry.join(", ") : "모두 먹었어요"}`);
   } else if (e.type === "island_complete") {
     $("status").textContent = "폭풍이 지나갔어요.";
-    previous.set(e.policy, e);
+    previous.set(mode(e), e);
     $("results").replaceChildren(...Array.from(previous.values(), row => {
       const line = document.createElement("div");
-      line.textContent = `${mode(row.policy)} (시드 ${row.seed}): 생존 ${row.survivors.length}/3 · 대피소 ${row.shelter}/${row.shelter_goal} · 나눔 ${row.shares}회 · 잘못된 선택 ${row.invalid}/${row.actions}`;
+      line.textContent = `${mode(row)} (시드 ${row.seed}): 생존 ${row.survivors.length}/3 · 대피소 ${row.shelter}/${row.shelter_goal} · 나눔 ${row.shares}회 · 잘못된 선택 ${row.invalid}/${row.actions}`;
       return line;
     }));
     return true;
@@ -113,7 +113,9 @@ $("form").addEventListener("submit", async evt => {
   evt.preventDefault();
   if (controller) return;
   const seed = Number($("seed").value);
-  const policy = $("policy").value;
+  const variant = $("policy").value;
+  const policy = variant === "random" ? "random" : "model";
+  const hints = variant === "model-hints";
   if (Array.from(previous.values()).some(row => row.seed !== seed)) {
     previous.clear();
     $("results").textContent = "새 시드 결과를 기다리는 중이에요.";
@@ -127,7 +129,7 @@ $("form").addEventListener("submit", async evt => {
   try {
     const response = await fetch("/api/island", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({policy, seed}), signal: controller.signal,
+      body: JSON.stringify({policy, seed, hints}), signal: controller.signal,
     });
     if (!response.ok) throw new Error((await response.json()).error);
     const reader = response.body.getReader();
@@ -153,7 +155,8 @@ $("form").addEventListener("submit", async evt => {
   }
 });
 fetch("/api/info").then(r => r.json()).then(info => {
-  $("policy").options[0].textContent = info.model;
+  $("policy").options[0].textContent = `${info.model} · 힌트 끔`;
+  $("policy").options[1].textContent = `${info.model} · 힌트 켬`;
 }).catch(() => {});
 </script>
 </body>

@@ -428,7 +428,7 @@ def run_questions(args, transcript):
             ask_swarm(args, question, transcript)
 
 
-def play_island(args, policy, seed, emit, cancelled=lambda: False):
+def play_island(args, policy, seed, emit, cancelled=lambda: False, *, hints=False):
     from island import SYSTEM as ISLAND_SYSTEM, play
 
     def choose(name, prompt, count):
@@ -450,13 +450,14 @@ def play_island(args, policy, seed, emit, cancelled=lambda: False):
             format_schema=schema,
         )["output"]
 
-    return play(seed, policy, choose, emit, cancelled)
+    return play(seed, policy, choose, emit, cancelled, hints=hints)
 
 
 def island_terminal(event):
     kind = event["type"]
     if kind == "island_state" and event["phase"] == "start":
-        print(f"[island] Seed {event['seed']} · policy: {event['policy']}", flush=True)
+        print(f"[island] Seed {event['seed']} · policy: {event['policy']} · "
+              f"hints: {'on' if event['hints'] else 'off'}", flush=True)
     elif kind == "island_state" and event["phase"] == "turn":
         print(f"\n[island] Turn {event['turn']}/{event['turns']}  "
               f"Shelter {event['shelter']}/{event['shelter_goal']}", flush=True)
@@ -493,6 +494,8 @@ def main():
     parser.add_argument("--web", action="store_true", help="Serve a live web UI for asking the swarm")
     parser.add_argument("--island", choices=("model", "random"), nargs="?", const="model",
                         help="Run the ten-turn island (default policy: model)")
+    parser.add_argument("--island-hints", action="store_true",
+                        help="Add countdown and remaining builds to the model island prompt")
     parser.add_argument("--port", type=int, default=8000, help="Web UI port (default: 8000)")
     parser.add_argument("--bind", default="127.0.0.1",
                         help="Web UI bind address (default: 127.0.0.1, local only)")
@@ -503,6 +506,8 @@ def main():
         parser.error("--json with --ask requires a question argument")
     if isinstance(args.ask, str) and not args.ask.strip():
         parser.error("--ask requires a non-empty question")
+    if args.island_hints and args.island != "model":
+        parser.error("--island-hints requires --island model (or --island)")
     if args.island is not None:
         if not 0 <= args.seed <= 2147483647:
             parser.error("--island requires a seed from 0 to 2147483647")
@@ -523,6 +528,7 @@ def main():
         if args.island is not None:
             report = play_island(
                 args, args.island, args.seed, (lambda event: None) if args.json else island_terminal,
+                hints=args.island_hints,
             )
             if args.json:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
