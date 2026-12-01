@@ -1,8 +1,22 @@
 import type { ResidentName } from './sandbox';
 
-export type ResidentAction =
-  | 'move' | 'gather' | 'build' | 'place_block' | 'remove_block'
-  | 'give' | 'say' | 'rest' | 'dance' | 'fish' | 'wait';
+export const RESIDENT_ACTIONS = [
+  'move', 'gather', 'build', 'place_block', 'remove_block',
+  'give', 'say', 'rest', 'dance', 'fish', 'wait',
+] as const;
+
+export type ResidentAction = typeof RESIDENT_ACTIONS[number];
+
+/** Engine-confirmed action only; never includes model-authored text or memory. */
+export interface ExecutedResidentAction {
+  action: ResidentAction;
+  x: number | null;
+  y: number | null;
+  item: string | null;
+  target: ResidentName | '모두' | null;
+  woodDelta: number;
+  stoneDelta: number;
+}
 
 /** An available action with fixed arguments; the model chooses its exact ID. */
 export interface ResidentChoice {

@@ -126,3 +126,19 @@ test('corrupt optional collections and feedback are safely normalized', () => {
   assert.equal(restored.actors[0].lastFeedback, undefined);
   assert.equal(restored.lastUserAction, undefined);
 });
+
+test('structured execution records survive saves without importing arbitrary text or invalid records', () => {
+  const world = createInitialWorld(42, 16);
+  const executedAction = { action: 'gather', x: 1, y: 2, item: 'wood', target: null, woodDelta: 1, stoneDelta: 0 };
+  const made = { step: 1, agent: 'Nori', kind: 'take', source: 'model', description: 'gathered wood' };
+  const raw = JSON.stringify({ ...world, logs: [
+    { id: 1, ...made, executedAction: { ...executedAction, text: 'unexpected text' } },
+    { id: 2, ...made, executedAction: { ...executedAction, x: 999 } },
+    { id: 3, ...made, source: 'user', executedAction },
+  ] });
+  const restored = restoreSavedWorld(raw)!;
+  assert.ok(restored);
+  assert.deepEqual(restored.logs[0].executedAction, executedAction);
+  assert.equal(restored.logs[1].executedAction, undefined);
+  assert.equal(restored.logs[2].executedAction, undefined);
+});

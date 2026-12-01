@@ -235,3 +235,40 @@ test('player requests remain verbatim even when referring to a legacy echo', () 
   const turn = prepareResidentTurn(fixture(), 'Nori', { ...options, instruction });
   assert.equal(JSON.parse(turn.messages[1].content).player_request, instruction);
 });
+
+test('recent executed actions distinguish moving toward wood from actually acquiring it', () => {
+  const original = fixture();
+  original.board[6][6].item = 'wood';
+  const first = prepareResidentTurn(original, 'Nori', options);
+  const planned = select('move:5:6', first.choices, '나무를 주웠어요.', 'I already gathered wood.');
+  const move = applyResidentDecision(original, 'Nori', planned.decision, options);
+  assert.equal(move.accepted, true);
+  const moved = prepareResidentTurn(move.next, 'Nori', options);
+  const observed = JSON.parse(moved.messages[1].content);
+  assert.deepEqual(observed.self.recent_executed_actions, [
+    { step: 1, action: 'move', x: 5, y: 6, bag_delta: { wood: 0, stone: 0 } },
+  ]);
+  assert.deepEqual(observed.self.memory, ['I already gathered wood.']);
+  const gather = applyResidentDecision(move.next, 'Nori', select('gather:6:6', moved.choices).decision, options);
+  assert.equal(gather.accepted, true);
+  const rejected = applyResidentDecision(gather.next, 'Nori', select('gather:6:6', moved.choices).decision, options);
+  assert.equal(rejected.accepted, false);
+  const follow = JSON.parse(prepareResidentTurn(rejected.next, 'Nori', options).messages[1].content);
+  assert.deepEqual(follow.self.recent_executed_actions[1], {
+    step: 2, action: 'gather', x: 6, y: 6, item: 'wood', bag_delta: { wood: 1, stone: 0 },
+  });
+  assert.equal(follow.self.recent_executed_actions.length, 2);
+  const peer = JSON.parse(prepareResidentTurn(rejected.next, 'Mugi', options).messages[1].content);
+  assert.deepEqual(peer.self.recent_executed_actions, []);
+});
+
+test('execution history is bounded and excludes player logs and old unstructured records', () => {
+  let world = fixture();
+  const choice = select('wait', prepareResidentTurn(world, 'Nori', options).choices).decision;
+  for (let i = 0; i < 5; i++) world = applyResidentDecision(world, 'Nori', choice, options).next;
+  world.logs.push({ id: 1000, step: 8, agent: 'Nori', source: 'model', kind: 'take', description: 'historical unstructured record' });
+  world.logs.push({ id: 1001, step: 9, agent: 'Nori', source: 'user', kind: 'take', description: 'user record',
+    executedAction: { action: 'gather', x: 5, y: 6, item: 'wood', target: null, woodDelta: 1, stoneDelta: 0 } });
+  const input = JSON.parse(prepareResidentTurn(world, 'Nori', options).messages[1].content);
+  assert.deepEqual(input.self.recent_executed_actions.map((a: { step: number }) => a.step), [3, 4, 5]);
+});

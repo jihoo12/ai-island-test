@@ -1,3 +1,5 @@
+import type { ExecutedResidentAction } from './ai';
+
 export type ResidentName = 'Nori' | 'Mugi' | 'Sora';
 
 export type MaterialKind = '' | 'wood' | 'stone';
@@ -135,6 +137,7 @@ export interface LogEntry {
   description: string;
   source?: 'model' | 'user';
   requestId?: string;
+  executedAction?: ExecutedResidentAction;
   kind:
     | 'walk'
     | 'take'

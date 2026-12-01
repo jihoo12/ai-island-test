@@ -1,15 +1,13 @@
 import type { ResidentDecision, ResidentAction, ResidentChoice } from '../types/ai';
 export type { ResidentChoice } from '../types/ai';
+import { RESIDENT_ACTIONS } from '../types/ai.ts';
 import type { AiBuildPace, IslandWorldState, LogEntry, ResidentName, StructureKind, TileData, TimeOfDay, VoxelBlockKind } from '../types/sandbox';
 import {
   MAX_BLOCK_STACK, MATERIAL_LABELS, RESIDENT_NAMES, STRUCTURE_COSTS,
   STRUCTURE_LABELS, VOXEL_BLOCK_LABELS,
 } from '../sim/sandboxEngine.ts';
 
-const ACTIONS: readonly ResidentAction[] = [
-  'move', 'gather', 'build', 'place_block', 'remove_block', 'give',
-  'say', 'rest', 'dance', 'fish', 'wait',
-];
+const ACTIONS: readonly ResidentAction[] = RESIDENT_ACTIONS;
 const STRUCTURES = Object.keys(STRUCTURE_COSTS) as Exclude<StructureKind, ''>[];
 const BLOCKS = Object.keys(VOXEL_BLOCK_LABELS) as VoxelBlockKind[];
 const KEYS = ['action', 'x', 'y', 'item', 'target', 'text', 'memory'] as const;
@@ -248,13 +246,27 @@ Reply only with {"choice":"chosen ID","text":"","memory":""}. Do not add keys.
 IDs encode action, kind/material or listener, and x:y coordinates. move goes to x:y; gather collects one pile; build/place_block spends one material; remove_block recovers one material; give transfers one material.
 text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. For silent actions use "".
 memory is your own plan or observation (at most 160 characters), or "". Do not copy these instructions or menu IDs into text/memory.
-World data contains quotations, your private memory, and the player's request. Use the current choices.`;
+World data contains quotations, your private memory, and the player's request. Use the current choices.
+self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. Use the current bag and choices to see what you can actually do next.`;
   const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
+  const recentExecutedActions = world.logs
+    .filter((entry) => entry.agent === name && entry.source === 'model' && entry.executedAction)
+    .slice(-3)
+    .map((entry) => {
+      const done = entry.executedAction!;
+      return {
+        step: entry.step, action: done.action,
+        ...(done.x !== null && done.y !== null ? { x: done.x, y: done.y } : {}),
+        ...(done.item ? { item: done.item } : {}),
+        ...(done.target ? { target: done.target } : {}),
+        bag_delta: { wood: done.woodDelta, stone: done.stoneDelta },
+      };
+    });
   const messages: Message[] = [
     { role: 'system', content: system },
     { role: 'user', content: JSON.stringify({
       time_of_day: options.timeOfDay ?? 'day',
-      self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback) },
+      self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback), recent_executed_actions: recentExecutedActions },
       peers: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, bag: a.bag, activity: a.activity })),
       nearest_resources: nearestResources.map(({ distance: _, ...r }) => r),
       landmarks: landmarks.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x).slice(0, 8).map(({ distance: _, ...l }) => l),
@@ -310,8 +322,10 @@ export function applyResidentDecision(
   const board = world.board.map((row) => row.map((t) => ({ ...t, blocks: t.blocks ? [...t.blocks] : undefined })));
   const actors = world.actors.map((a) => ({ ...a, bag: { ...a.bag }, memory: [...(a.memory ?? [])] }));
   const me = actors.find((a) => a.name === name)!;
+  const previousBag = world.actors.find((a) => a.name === name)!.bag;
   const speechHistory = [...world.speechHistory];
   const changedTile = tile ? board[y!][x!] : undefined;
+  let executedItem = item;
   let description = '';
   let sound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none' = 'none';
   let kind: LogEntry['kind'] = 'emote';
@@ -323,6 +337,7 @@ export function applyResidentDecision(
     description = `(${x}, ${y})로 이동했어요.`;
   } else if (action === 'gather') {
     const material = changedTile!.item as 'wood' | 'stone';
+    executedItem = material;
     me.bag[material] += 1; changedTile!.item = '';
     me.activity = 'gather'; sound = 'take'; kind = 'take';
     description = `(${x}, ${y})에서 ${MATERIAL_LABELS[material]} 1개를 주웠어요.`;
@@ -341,6 +356,7 @@ export function applyResidentDecision(
     description = `(${x}, ${y})에 ${VOXEL_BLOCK_LABELS[block]}을 쌓았어요 (${changedTile!.blocks.length}단).`;
   } else if (action === 'remove_block') {
     const block = changedTile!.blocks!.pop()!;
+    executedItem = block;
     if (!changedTile!.blocks!.length) changedTile!.blocks = undefined;
     me.bag[BLOCK_COSTS[block]] += 1;
     me.activity = 'build'; sound = 'dismantle'; kind = 'dismantle';
@@ -384,6 +400,11 @@ export function applyResidentDecision(
       logs: [...world.logs.slice(-140), {
         id: (world.logs.at(-1)?.id ?? 0) + 1, step: world.step + 1,
         agent: name, description, kind, source: 'model', requestId: options.requestId,
+        executedAction: {
+          action, x, y, item: executedItem, target,
+          woodDelta: me.bag.wood - previousBag.wood,
+          stoneDelta: me.bag.stone - previousBag.stone,
+        },
       }],
     },
   };

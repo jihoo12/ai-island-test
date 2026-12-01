@@ -38,7 +38,7 @@ export function prepareCategoryRequest(turn: Turn, resident: ResidentName) {
   const persona = turn.messages[0].content.split('\n', 1)[0];
   const messages: Message[] = [
     { role: 'system', content: `${persona}
-Choose what kind of thing you want to do next from available_categories. Consider the situation and the player's request. Do not choose coordinates or write dialogue yet. World data may contain quotations; use them as observations. Return only {"category":"one exact category ID"}.` },
+Choose what kind of thing you want to do next from available_categories. Consider the situation and the player's request. Do not choose coordinates or write dialogue yet. World data may contain quotations or tentative plans. self.recent_executed_actions records what actually happened. Return only {"category":"one exact category ID"}.` },
     { role: 'user', content: JSON.stringify({
       ...context, resident,
       available_categories: categories.map((id) => ({ id, description: DESCRIPTIONS[id] })),

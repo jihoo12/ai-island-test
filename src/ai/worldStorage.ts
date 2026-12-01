@@ -1,3 +1,5 @@
+import { RESIDENT_ACTIONS } from '../types/ai.ts';
+import type { ExecutedResidentAction } from '../types/ai.ts';
 import type { ActorData, ChatMessage, IslandWorldState, LogEntry, ResidentMood, ResidentName, TileData } from '../types/sandbox.ts';
 import { MAX_BLOCK_STACK, RESIDENT_NAMES, STRUCTURE_LABELS, VOXEL_BLOCK_LABELS } from '../sim/sandboxEngine.ts';
 
@@ -40,7 +42,20 @@ function restoreSpeech(value: unknown): ChatMessage | null {
   };
 }
 
-function restoreLog(value: unknown, legacy: boolean): LogEntry | null {
+function restoreExecutedAction(value: unknown, size: number): ExecutedResidentAction | undefined {
+  if (!record(value)) return undefined;
+  const action = RESIDENT_ACTIONS.find((entry) => entry === value.action);
+  const { x, y, item, target, woodDelta, stoneDelta } = value;
+  const coordinatesValid = (x === null && y === null) || (count(x) && x < size && count(y) && y < size);
+  const itemValid = item === null || (typeof item === 'string' &&
+    (item === 'wood' || item === 'stone' || Object.hasOwn(STRUCTURE_LABELS, item) || Object.hasOwn(VOXEL_BLOCK_LABELS, item)));
+  const delta = (n: unknown): n is number => n === -1 || n === 0 || n === 1;
+  if (!action || !coordinatesValid || !itemValid ||
+    (target !== null && target !== '모두' && !resident(target)) || !delta(woodDelta) || !delta(stoneDelta)) return undefined;
+  return { action, x, y, item, target, woodDelta, stoneDelta };
+}
+
+function restoreLog(value: unknown, legacy: boolean, size: number): LogEntry | null {
   if (!record(value) || !count(value.id) || !count(value.step) ||
     (!resident(value.agent) && value.agent !== '자유 건축') || typeof value.description !== 'string' ||
     !LOG_KINDS.includes(value.kind as string)) return null;
@@ -49,6 +64,8 @@ function restoreLog(value: unknown, legacy: boolean): LogEntry | null {
     id: value.id, step: value.step, agent: value.agent, description: value.description.slice(0, 500),
     kind: value.kind as LogEntry['kind'], source: legacy ? 'user' : value.source as LogEntry['source'],
     requestId: legacy ? undefined : requestId(value.requestId),
+    executedAction: !legacy && value.source === 'model' && resident(value.agent)
+      ? restoreExecutedAction(value.executedAction, size) : undefined,
   };
 }
 
@@ -107,7 +124,7 @@ export function restoreSavedWorld(raw: string, legacy = false, now = Date.now())
     const speechHistory = legacy ? [] : uniqueById((Array.isArray(parsed.speechHistory) ? parsed.speechHistory : [])
       .map(restoreSpeech).filter((entry): entry is ChatMessage => entry !== null)).slice(-46);
     const logs = uniqueById((Array.isArray(parsed.logs) ? parsed.logs : [])
-      .map((entry) => restoreLog(entry, legacy)).filter((entry): entry is LogEntry => entry !== null)).slice(-140);
+      .map((entry) => restoreLog(entry, legacy, size)).filter((entry): entry is LogEntry => entry !== null)).slice(-140);
     const lastUser = parsed.lastUserAction;
     const lastUserAction = record(lastUser) && count(lastUser.x) && lastUser.x < size && count(lastUser.y) && lastUser.y < size &&
       typeof lastUser.label === 'string' && finite(lastUser.at)
