@@ -1,0 +1,676 @@
+import React, { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Play,
+  Pause,
+  SkipForward,
+  Hammer,
+  Eye,
+  Sun,
+  Sunset,
+  Moon,
+  Sunrise,
+  ScrollText,
+  Volume2,
+  VolumeX,
+  Eraser,
+  MousePointerClick,
+  Flame,
+  Trees,
+  Home,
+  Lamp,
+  Signpost,
+  Armchair,
+  Footprints,
+  Box,
+  Sparkles,
+  Camera,
+  Send,
+  Gift,
+} from 'lucide-react';
+import type {
+  BuildTool,
+  CameraPreset,
+  IslandWorldState,
+  ResidentName,
+  SelectedTarget,
+  TimeOfDay,
+} from '../types/sandbox';
+import {
+  getPostedSigns,
+  MATERIAL_LABELS,
+  RESIDENT_META,
+  STRUCTURE_LABELS,
+} from '../sim/sandboxEngine';
+
+type DockTab = 'observe' | 'build' | 'world' | 'log';
+
+interface ControlDockProps {
+  world: IslandWorldState;
+  isPlaying: boolean;
+  speed: number;
+  activeTool: BuildTool;
+  customSignText: string;
+  timeOfDay: TimeOfDay;
+  cameraPreset: CameraPreset;
+  followResident: ResidentName;
+  audioEnabled: boolean;
+  showLabels: boolean;
+  collapsed: boolean;
+  hoveredTile: { x: number; y: number } | null;
+  selectedTarget: SelectedTarget | null;
+  onTogglePlay: () => void;
+  onStepOnce: () => void;
+  onChangeSpeed: (speed: number) => void;
+  onNewIsland: (seed: number, size: number) => void;
+  onSelectTool: (tool: BuildTool) => void;
+  onChangeCustomSignText: (text: string) => void;
+  onChangeTimeOfDay: (tod: TimeOfDay) => void;
+  onSelectCamera: (preset: CameraPreset, resident?: ResidentName) => void;
+  onToggleAudio: () => void;
+  onToggleLabels: () => void;
+  onToggleCollapsed: () => void;
+  onUpdateSign: (x: number, y: number, text: string) => void;
+  onResidentSay: (name: ResidentName, text: string) => void;
+  onGiftResident: (name: ResidentName) => void;
+  onClearSelection: () => void;
+}
+
+const BUILD_TOOLS: Array<{
+  id: BuildTool;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'inspect', label: '탐색', icon: MousePointerClick },
+  { id: 'path', label: '돌길', icon: Footprints },
+  { id: 'bench', label: '벤치', icon: Armchair },
+  { id: 'sign', label: '표지판', icon: Signpost },
+  { id: 'campfire', label: '모닥불', icon: Flame },
+  { id: 'lantern', label: '랜턴', icon: Lamp },
+  { id: 'tree', label: '소나무', icon: Trees },
+  { id: 'shelter', label: '쉼터', icon: Home },
+  { id: 'wood', label: '나무', icon: Box },
+  { id: 'stone', label: '돌', icon: Sparkles },
+  { id: 'erase', label: '철거', icon: Eraser },
+];
+
+const TIME_OPTIONS: Array<{
+  id: TimeOfDay;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'morning', label: '아침', icon: Sunrise },
+  { id: 'day', label: '한낮', icon: Sun },
+  { id: 'sunset', label: '노을', icon: Sunset },
+  { id: 'night', label: '밤', icon: Moon },
+];
+
+export const ControlDock: React.FC<ControlDockProps> = ({
+  world,
+  isPlaying,
+  speed,
+  activeTool,
+  customSignText,
+  timeOfDay,
+  cameraPreset,
+  followResident,
+  audioEnabled,
+  showLabels,
+  collapsed,
+  hoveredTile,
+  selectedTarget,
+  onTogglePlay,
+  onStepOnce,
+  onChangeSpeed,
+  onNewIsland,
+  onSelectTool,
+  onChangeCustomSignText,
+  onChangeTimeOfDay,
+  onSelectCamera,
+  onToggleAudio,
+  onToggleLabels,
+  onToggleCollapsed,
+  onUpdateSign,
+  onResidentSay,
+  onGiftResident,
+  onClearSelection,
+}) => {
+  const [tab, setTab] = useState<DockTab>('observe');
+  const [seedDraft, setSeedDraft] = useState<string>(String(world.seed));
+  const [sayDraft, setSayDraft] = useState<string>('');
+  const [signEditDraft, setSignEditDraft] = useState<string>('');
+
+  const signs = getPostedSigns(world);
+
+  // Sync inspected tile / resident details
+  const selectedTile =
+    selectedTarget && selectedTarget.kind === 'tile'
+      ? world.board[selectedTarget.y]?.[selectedTarget.x]
+      : null;
+
+  const selectedResident =
+    selectedTarget && selectedTarget.kind === 'resident' && selectedTarget.residentName
+      ? world.actors.find((a) => a.name === selectedTarget.residentName)
+      : null;
+
+  const handleSeedSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Math.max(0, Math.min(2147483647, Number.parseInt(seedDraft, 10) || 42));
+    setSeedDraft(String(parsed));
+    onNewIsland(parsed, world.size);
+  };
+
+  return (
+    <div
+      className="fixed left-1/2 bottom-5 z-20 w-[min(940px,94vw)] -translate-x-1/2 flex flex-col items-center pointer-events-none"
+    >
+      {/* Contextual inline inspector strip above dock (only when user inspects a tile or resident) */}
+      {!collapsed && selectedTarget && (
+        <div className="pointer-events-auto mb-2 w-full max-w-[680px] rounded-xl bg-[#131c1a]/95 border border-white/12 px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-between gap-3 text-xs text-[#e5efe9]">
+          {selectedResident ? (
+            <>
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
+                  style={{ backgroundColor: RESIDENT_META[selectedResident.name].color }}
+                />
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#f3f8f5] flex items-center gap-2">
+                    <span>{selectedResident.name}</span>
+                    <span className="text-[#8ea398] font-normal">·</span>
+                    <span className="font-mono-num text-[#9eb5aa]">
+                      ({selectedResident.x}, {selectedResident.y})
+                    </span>
+                    <span className="text-[#8ea398] font-normal">·</span>
+                    <span className="font-mono-num text-[#c7d8cf]">
+                      나무 {selectedResident.bag.wood} / 돌 {selectedResident.bag.stone}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#9eb5aa] truncate">
+                    {RESIDENT_META[selectedResident.name].trait}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  type="text"
+                  value={sayDraft}
+                  onChange={(e) => setSayDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && sayDraft.trim()) {
+                      onResidentSay(selectedResident.name, sayDraft);
+                      setSayDraft('');
+                    }
+                  }}
+                  placeholder={`${selectedResident.name}에게 말 시키기...`}
+                  maxLength={64}
+                  className="w-40 sm:w-48 rounded-lg bg-[#0d1412] border border-white/14 px-2.5 py-1.5 text-xs text-white placeholder:text-[#6f857a] focus:outline-none focus:border-[#53b88d]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!sayDraft.trim()) return;
+                    onResidentSay(selectedResident.name, sayDraft);
+                    setSayDraft('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#286752] hover:bg-[#317c63] px-2.5 py-1.5 font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  말하기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onGiftResident(selectedResident.name)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#1d2a26] hover:bg-[#263832] border border-white/10 px-2.5 py-1.5 font-medium text-[#d8e6de] transition-colors whitespace-nowrap shrink-0"
+                  title="나무 +2, 돌 +2 선물"
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  재료 +2
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectCamera('follow', selectedResident.name)}
+                  className="rounded-lg bg-[#1d2a26] hover:bg-[#263832] border border-white/10 px-2.5 py-1.5 font-medium text-[#d8e6de] transition-colors whitespace-nowrap shrink-0"
+                >
+                  추적
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="rounded-lg px-2 py-1.5 text-[#8ea398] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  닫기
+                </button>
+              </div>
+            </>
+          ) : selectedTile ? (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="font-mono-num font-semibold text-[#63e2b7]">
+                  ({selectedTarget.x}, {selectedTarget.y})
+                </span>
+                <span className="text-[#798f84]">·</span>
+                <span className="text-[#eef5f0] font-medium truncate">
+                  {selectedTile.structure
+                    ? `${STRUCTURE_LABELS[selectedTile.structure]}${selectedTile.text ? ` — "${selectedTile.text}"` : ''}`
+                    : selectedTile.item
+                      ? `${MATERIAL_LABELS[selectedTile.item]} 재료`
+                      : '빈 잔디 타일'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selectedTile.structure === 'sign' && (
+                  <>
+                    <input
+                      type="text"
+                      value={signEditDraft}
+                      onChange={(e) => setSignEditDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && signEditDraft.trim()) {
+                          onUpdateSign(selectedTarget.x, selectedTarget.y, signEditDraft);
+                          setSignEditDraft('');
+                        }
+                      }}
+                      placeholder="새 표지판 문구 입력..."
+                      maxLength={64}
+                      className="w-44 rounded-lg bg-[#0d1412] border border-white/14 px-2.5 py-1.5 text-xs text-white placeholder:text-[#6f857a] focus:outline-none focus:border-[#53b88d]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!signEditDraft.trim()) return;
+                        onUpdateSign(selectedTarget.x, selectedTarget.y, signEditDraft);
+                        setSignEditDraft('');
+                      }}
+                      className="rounded-lg bg-[#286752] hover:bg-[#317c63] px-2.5 py-1.5 font-medium text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      문구 저장
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="rounded-lg px-2 py-1.5 text-[#8ea398] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  닫기
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      {/* Collapse / Expand Handle (Zen Mode — keyboard shortcut H) */}
+      <button
+        type="button"
+        onClick={onToggleCollapsed}
+        className="pointer-events-auto mb-1.5 inline-flex items-center gap-1.5 rounded-lg bg-[#131c1a]/92 hover:bg-[#1b2724] border border-white/12 px-3 py-1 text-[11px] font-medium text-[#b9ccc2] hover:text-white shadow-md transition-colors whitespace-nowrap shrink-0"
+        title="컨트롤 접기/펼치기 (단축키 H)"
+      >
+        {collapsed ? (
+          <>
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>컨트롤 열기 (H)</span>
+          </>
+        ) : (
+          <>
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span>컨트롤 숨기기 (H)</span>
+          </>
+        )}
+      </button>
+
+      {/* Main Unified Collapsible Bottom Dock (NO backdrop-filter over WebGL) */}
+      <div
+        className={`pointer-events-auto w-full rounded-2xl bg-[#121a18]/94 border border-white/12 shadow-2xl transition-all duration-200 origin-bottom ${
+          collapsed
+            ? 'translate-y-[120%] opacity-0 pointer-events-none h-0 overflow-hidden border-0'
+            : 'translate-y-0 opacity-100'
+        }`}
+      >
+        {/* Top Row: Segmented Tabs + Clean Unboxed Metadata */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pt-2.5 pb-2 border-b border-white/8">
+          <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+            {(
+              [
+                { id: 'observe', label: '자율 관찰', icon: Eye },
+                { id: 'build', label: '자유 건축', icon: Hammer },
+                { id: 'world', label: '환경 · 시점', icon: Camera },
+                { id: 'log', label: `기록 (${world.logs.length})`, icon: ScrollText },
+              ] as Array<{ id: DockTab; label: string; icon: React.ComponentType<{ className?: string }> }>
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#234f40] text-white'
+                      : 'text-[#9bb0a5] hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Unboxed quiet metadata with typographic separators */}
+          <div className="flex items-center gap-2 text-xs text-[#9eb3a8] px-1">
+            <span className="font-mono-num">라운드 {world.round}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num">행동 {world.step}회</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num">
+              {hoveredTile ? `타일 (${hoveredTile.x}, ${hoveredTile.y})` : `${world.size}×${world.size} 섬`}
+            </span>
+          </div>
+        </div>
+
+        {/* Active Tab Content */}
+        <div className="px-4 py-3">
+          {tab === 'observe' && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Playback controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    isPlaying
+                      ? 'bg-[#b46537] hover:bg-[#c57242] text-white'
+                      : 'bg-[#2a735a] hover:bg-[#338a6c] text-white'
+                  }`}
+                >
+                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  <span>{isPlaying ? '일시 정지' : '관찰 시작'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onStepOnce}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[#1b2724] hover:bg-[#243430] border border-white/10 px-3 py-2 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
+                  title="다음 주민 행동 1회 진행"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>1단계</span>
+                </button>
+
+                <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                  {[1, 2, 4].map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => onChangeSpeed(s)}
+                      className={`font-mono-num rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        speed === s
+                          ? 'bg-[#22342e] text-white'
+                          : 'text-[#8ba196] hover:text-white'
+                      }`}
+                    >
+                      {s}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Resident quick follow & bag status */}
+              <div className="flex flex-wrap items-center gap-2">
+                {world.actors.map((actor) => {
+                  const meta = RESIDENT_META[actor.name];
+                  const isFollowing = cameraPreset === 'follow' && followResident === actor.name;
+                  return (
+                    <button
+                      key={actor.name}
+                      type="button"
+                      onClick={() => onSelectCamera('follow', actor.name)}
+                      className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs border transition-colors whitespace-nowrap shrink-0 ${
+                        isFollowing
+                          ? 'bg-[#1f342d] border-[#53b88d] text-white'
+                          : 'bg-[#172220] hover:bg-[#1e2d29] border-white/8 text-[#d7e5dd]'
+                      }`}
+                      title={`${actor.name} 카메라 추적`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span className="font-semibold">{actor.name}</span>
+                      <span className="font-mono-num text-[#9eb5aa]">
+                        나무 {actor.bag.wood} · 돌 {actor.bag.stone}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Seed form */}
+              <form onSubmit={handleSeedSubmit} className="flex items-center gap-1.5">
+                <label className="text-[11px] text-[#8ea398] whitespace-nowrap">시드</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={2147483647}
+                  value={seedDraft}
+                  onChange={(e) => setSeedDraft(e.target.value)}
+                  className="font-mono-num w-20 rounded-lg bg-[#0b1110] border border-white/12 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#53b88d]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#1c2926] hover:bg-[#263834] border border-white/10 px-2.5 py-1.5 text-xs font-medium text-[#ddeae3] transition-colors whitespace-nowrap shrink-0"
+                >
+                  적용
+                </button>
+              </form>
+            </div>
+          )}
+
+          {tab === 'build' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BUILD_TOOLS.map((tool) => {
+                  const Icon = tool.icon;
+                  const active = activeTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onSelectTool(tool.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? tool.id === 'erase'
+                            ? 'bg-[#7d3535] border-[#d46b6b] text-white'
+                            : 'bg-[#26634e] border-[#59be97] text-white'
+                          : 'bg-[#172220] hover:bg-[#20302c] border-white/8 text-[#cfe0d7]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{tool.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9cb3a8]">
+                {activeTool === 'sign' ? (
+                  <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                    <span className="whitespace-nowrap text-[#cfe0d7] font-medium">표지판 문구</span>
+                    <input
+                      type="text"
+                      value={customSignText}
+                      onChange={(e) => onChangeCustomSignText(e.target.value)}
+                      maxLength={64}
+                      placeholder="표지판에 새길 문구를 입력하세요..."
+                      className="flex-1 max-w-md rounded-lg bg-[#0b1110] border border-white/14 px-3 py-1.5 text-xs text-white placeholder:text-[#6f857a] focus:outline-none focus:border-[#53b88d]"
+                    />
+                  </div>
+                ) : (
+                  <span>
+                    {activeTool === 'inspect'
+                      ? '섬의 타일이나 주민을 클릭해 상태를 확인하고 대화할 수 있어요.'
+                      : activeTool === 'erase'
+                        ? '비우고 싶은 3D 타일을 클릭하면 구조물이나 재료가 바로 철거돼요.'
+                        : '원하는 3D 타일을 클릭해 제한 없이 자유롭게 배치해 보세요.'}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'world' && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Time of Day */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[#8ea398] whitespace-nowrap">시간대</span>
+                <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                  {TIME_OPTIONS.map((t) => {
+                    const Icon = t.icon;
+                    const active = timeOfDay === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => onChangeTimeOfDay(t.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-[#285c4b] text-white'
+                            : 'text-[#9bb0a5] hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Camera Presets */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[#8ea398] whitespace-nowrap">카메라</span>
+                <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                  {(
+                    [
+                      { id: 'overview', label: '전경' },
+                      { id: 'isometric', label: '등각' },
+                      { id: 'close', label: '근접' },
+                      { id: 'follow', label: '주민 추적' },
+                    ] as Array<{ id: CameraPreset; label: string }>
+                  ).map((cam) => (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      onClick={() => onSelectCamera(cam.id, followResident)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        cameraPreset === cam.id
+                          ? 'bg-[#285c4b] text-white'
+                          : 'text-[#9bb0a5] hover:text-white'
+                      }`}
+                    >
+                      {cam.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Island Size & Audio/Labels */}
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
+                  {[5, 7].map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => onNewIsland(world.seed, sz)}
+                      className={`font-mono-num rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        world.size === sz
+                          ? 'bg-[#285c4b] text-white'
+                          : 'text-[#9bb0a5] hover:text-white'
+                      }`}
+                    >
+                      {sz}×{sz}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onToggleLabels}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    showLabels
+                      ? 'bg-[#1c2e28] border-[#4ca885]/50 text-[#e4f3ec]'
+                      : 'bg-[#141d1b] border-white/10 text-[#8ca398]'
+                  }`}
+                >
+                  말풍선 {showLabels ? '켬' : '끔'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleAudio}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    audioEnabled
+                      ? 'bg-[#1c2e28] border-[#4ca885]/50 text-[#e4f3ec]'
+                      : 'bg-[#141d1b] border-white/10 text-[#8ca398]'
+                  }`}
+                >
+                  {audioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  <span>효과음</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'log' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 max-h-40">
+              <div className="md:col-span-2 overflow-y-auto thin-scroll pr-2 space-y-1 max-h-36">
+                {world.logs
+                  .slice(-24)
+                  .reverse()
+                  .map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex items-baseline gap-2 text-xs leading-relaxed text-[#d7e5dd]"
+                    >
+                      <span className="font-mono-num text-[11px] text-[#758d82] shrink-0">
+                        #{entry.step}
+                      </span>
+                      <span className="font-semibold text-[#94d8bc] shrink-0">{entry.agent}</span>
+                      <span className="text-[#c8d8d0] break-keep">{entry.description}</span>
+                    </div>
+                  ))}
+              </div>
+
+              <div className="border-t md:border-t-0 md:border-l border-white/10 pt-2 md:pt-0 md:pl-3 overflow-y-auto thin-scroll max-h-36">
+                <div className="text-[11px] font-semibold text-[#9bb3a8] mb-1.5">
+                  섬에 남겨진 표지판 ({signs.length})
+                </div>
+                {signs.length === 0 ? (
+                  <p className="text-xs text-[#6f867b]">
+                    아직 세워진 표지판이 없어요. 자유 건축에서 직접 세우거나 주민들을 지켜보세요.
+                  </p>
+                ) : (
+                  <ul className="space-y-1">
+                    {signs.map((s) => (
+                      <li key={`${s.x}-${s.y}`} className="text-xs text-[#d9e7e0] flex gap-1.5">
+                        <span className="font-mono-num text-[#77b89c] shrink-0">
+                          ({s.x},{s.y})
+                        </span>
+                        <span className="truncate">{s.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

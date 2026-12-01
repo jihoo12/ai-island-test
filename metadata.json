@@ -1,0 +1,5 @@
+{
+  "name": "작은 섬 3D 샌드박스",
+  "description": "Three.js 기반 3D 섬 자유 모드 샌드박스 — 자율 주민(Nori, Mugi, Sora) 관찰, 직접 건축, 낮과 밤 환경 전환 및 폭풍 전의 섬 시뮬레이션",
+  "requestFramePermissions": []
+}
