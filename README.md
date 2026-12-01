@@ -1,0 +1,38 @@
+# Ollama Swarm Test
+
+로컬 Ollama의 **Qwen3 0.6B**로 단일 에이전트와 작은 스웜을 비교하는 실험이에요.
+Docker Swarm이나 별도 에이전트 프레임워크는 쓰지 않아요. Python 3.9+ 표준 라이브러리와 Ollama만 있으면 됩니다.
+
+## 실행
+
+[Ollama](https://ollama.com/download)를 설치하고 실행하세요. 서버가 떠 있지 않다면 별도 터미널에서 `ollama serve`를 실행합니다.
+
+```sh
+git clone https://github.com/jihoo12/ollama-warm-test.git
+cd ollama-warm-test
+ollama pull qwen3:0.6b
+python3 swarm_test.py
+```
+
+같은 문제로 스웜만 돌리거나 JSON 결과를 저장할 수도 있어요.
+
+```sh
+python3 swarm_test.py --mode swarm --workers 3 --seed 42
+python3 swarm_test.py --workers 4 --seed 7 > result.json
+```
+
+## 무엇을 비교하나요?
+
+- **Single**: 모델 한 번 호출로 전체 숫자를 더해요.
+- **Swarm**: 같은 모델의 독립 요청을 동시에 보내 각 워커에게 숫자 일부를 맡겨요. 마지막 모델 호출은 워커의 소계만 받아 최종 합을 구해요.
+- **검증**: Python이 각 답을 채점해요. `swarm.reducer.matches_worker_sum`과 각 워커의 `correct`를 같이 보면 소계 계산이 틀렸는지, 마지막 합산이 틀렸는지 구분할 수 있어요. 워커가 정수 하나를 내놓지 못하면 그 사실을 기록하고 마지막 호출은 건너뜁니다.
+
+첫 요청은 워밍업이며 시간에서 제외해요. 각 요청의 경과 시간, 출력 토큰 수(Ollama가 제공할 때), 스웜 전체 시간이 JSON에 나와요. 요청은 동시에 보내지만 Ollama가 실제로 동시에 처리하는지는 서버 설정과 메모리에 따라 달라요. 이 실험은 협업 흐름을 확인하는 작은 산수 스모크 테스트이지, 모델의 종합 성능 벤치마크는 아니에요. 연결/API 오류는 종료 코드 1이고, 모델 오답은 종료 코드가 아닌 JSON의 `correct`로 확인해요.
+
+## 모델 없이 실행 흐름 검증
+
+```sh
+python3 -m unittest -v
+```
+
+모의 Ollama 서버로 HTTP 요청, 워커 결과 전달, 채점, 잘못된 출력 처리를 검사해요. 실제 Qwen 응답은 위 실행 명령으로 확인하세요.
