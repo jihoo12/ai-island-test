@@ -426,6 +426,47 @@ def run_questions(args, transcript):
             ask_swarm(args, question, transcript)
 
 
+def play_island(args, policy, seed, emit, cancelled=lambda: False):
+    from island import SYSTEM as ISLAND_SYSTEM, play
+
+    def choose(name, prompt):
+        def delta(kind, text):
+            if args.think and kind == "thinking":
+                emit({"type": "island_thinking", "agent": name, "text": text})
+
+        return chat(
+            args.host.rstrip("/") + "/api/chat", args.model, prompt, args.timeout,
+            emit=delta if args.think else None, think=args.think,
+            system=ISLAND_SYSTEM, limit=256 if args.think else 8, temperature=0.3,
+        )["output"]
+
+    return play(seed, policy, choose, emit, cancelled)
+
+
+def island_terminal(event):
+    kind = event["type"]
+    if kind == "island_state" and event["phase"] == "start":
+        print(f"[island] Seed {event['seed']} · policy: {event['policy']}", flush=True)
+    elif kind == "island_state" and event["phase"] == "turn":
+        print(f"\n[island] Turn {event['turn']}/{event['turns']}  "
+              f"Shelter {event['shelter']}/{event['shelter_goal']}", flush=True)
+    elif kind == "island_wait":
+        print(f"[{event['agent']}] choosing...", flush=True)
+    elif kind == "island_thinking":
+        text = "".join(c for c in event["text"] if c.isprintable() or c in "\n\t")
+        print(text, end="", flush=True)
+    elif kind == "island_action":
+        action = event["action"] or f"Wait (invalid choice: {event['raw']!r})"
+        print(f"[{event['agent']}] {action}", flush=True)
+    elif kind == "island_meal":
+        print("[meal] Missed: " + (", ".join(event["hungry"]) or "none"), flush=True)
+    elif kind == "island_complete":
+        print(f"[storm] Survivors: {len(event['survivors'])}/3; "
+              f"shelter {event['shelter']}/{event['shelter_goal']}; "
+              f"shares {event['shares']}; invalid choices {event['invalid']}/{event['actions']}",
+              flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="http://127.0.0.1:11434")
@@ -440,6 +481,8 @@ def main():
                         help="Ask the swarm a question, or open an interactive prompt")
     parser.add_argument("--think", action="store_true", help="Request model thinking output")
     parser.add_argument("--web", action="store_true", help="Serve a live web UI for asking the swarm")
+    parser.add_argument("--island", choices=("model", "random"), nargs="?", const="model",
+                        help="Run the ten-turn island (default policy: model)")
     parser.add_argument("--port", type=int, default=8000, help="Web UI port (default: 8000)")
     parser.add_argument("--bind", default="127.0.0.1",
                         help="Web UI bind address (default: 127.0.0.1, local only)")
@@ -450,6 +493,11 @@ def main():
         parser.error("--json with --ask requires a question argument")
     if isinstance(args.ask, str) and not args.ask.strip():
         parser.error("--ask requires a non-empty question")
+    if args.island is not None:
+        if not 0 <= args.seed <= 2147483647:
+            parser.error("--island requires a seed from 0 to 2147483647")
+        if args.web or args.ask is not None:
+            parser.error("--island cannot be combined with --web or --ask")
     if args.web and args.ask is not None:
         parser.error("--web cannot be combined with --ask")
     if args.web and args.json:
@@ -460,7 +508,14 @@ def main():
     try:
         if args.web:
             from webui import serve
-            serve(args, ask_swarm, answerer_temperatures)
+            serve(args, ask_swarm, answerer_temperatures, play_island)
+            return 0
+        if args.island is not None:
+            report = play_island(
+                args, args.island, args.seed, (lambda event: None) if args.json else island_terminal,
+            )
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0
         if args.ask is not None:
             run_questions(args, transcript)

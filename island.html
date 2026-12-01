@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>폭풍 전의 섬 · Ollama Swarm</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; color: #e7f2ef; background: #101c1e; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(900px, 100%); padding: clamp(18px, 5vw, 44px); margin: auto; }
+a { color: #9fe1ce; }
+h1 { font-size: clamp(2rem, 6vw, 4rem); margin: 8px 0; letter-spacing: -.05em; }
+h2 { margin: 0 0 12px; font-size: 1.2rem; }
+p { line-height: 1.6; }
+.muted { color: #b4c7c4; }
+.panel, article { border: 1px solid #355153; background: #17282a; border-radius: 14px; padding: 16px; }
+.panel { margin-top: 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+label { display: grid; gap: 5px; font-size: .9rem; }
+input, select, button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #527371; background: #102023; color: inherit; }
+input { width: 120px; }
+button { cursor: pointer; }
+button.primary { color: #102023; background: #9fe1ce; border-color: #9fe1ce; font-weight: 700; }
+button:disabled { opacity: .55; cursor: default; }
+meter { display: block; margin: 10px 0; width: 100%; height: 16px; }
+.agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 9px; }
+article strong { color: #ffe0a6; }
+article div { margin-top: 6px; }
+#log { max-height: 360px; overflow: auto; margin: 0; padding-left: 24px; }
+#log li { padding: 4px 0; line-height: 1.4; overflow-wrap: anywhere; }
+#reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+#results { display: grid; gap: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← 스웜 Q&amp;A</a>
+  <h1>폭풍 전의 섬</h1>
+  <p class="muted">열 턴 뒤 폭풍이 온다. 셋이 나무를 모아 공동 대피소를 짓고, 짝수 턴마다 먹을 식량을 챙겨야 한다.</p>
+  <form id="form" class="controls panel">
+    <label>행동 방식<select id="policy"><option value="model">Ollama 모델</option><option value="random">무작위</option></select></label>
+    <label>섬 시드<input id="seed" type="number" value="42" min="0" max="2147483647" required></label>
+    <button class="primary" id="start" type="submit">시작</button>
+    <button id="stop" type="button" disabled>중단</button>
+  </form>
+  <section class="panel" aria-label="섬 상태">
+    <h2 id="turn">아직 시작하지 않았어요</h2>
+    <span id="shelter">공동 대피소: 0 / 14</span>
+    <meter id="meter" min="0" max="14" value="0" aria-label="공동 대피소"></meter>
+    <div id="agents" class="agents"></div>
+    <p id="status" role="status" class="muted"></p>
+  </section>
+  <section class="panel"><h2>폭풍 결과</h2><div id="results" class="muted">같은 시드로 두 방식을 실행하면 결과를 나란히 볼 수 있어요.</div></section>
+  <section class="panel"><h2>행동 기록</h2><ol id="log" role="log"></ol><details id="thinking" hidden><summary>현재 에이전트의 추론</summary><div id="reason"></div></details></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let controller = null;
+let previous = new Map();
+const mode = name => name === "model" ? "모델" : "무작위";
+function log(text) {
+  const list = $("log");
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  const item = document.createElement("li");
+  item.textContent = text;
+  list.append(item);
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+function state(e) {
+  $("turn").textContent = `${e.turn} / ${e.turns} 턴`;
+  $("shelter").textContent = `공동 대피소: ${e.shelter} / ${e.shelter_goal}`;
+  $("meter").max = e.shelter_goal;
+  $("meter").value = e.shelter;
+  $("agents").replaceChildren(...e.agents.map(a => {
+    const card = document.createElement("article");
+    const title = document.createElement("strong");
+    title.textContent = a.name;
+    const detail = document.createElement("div");
+    detail.textContent = `식량 ${a.food} · 나무 ${a.wood} · 굶은 끼니 ${a.missed}`;
+    card.append(title, detail);
+    return card;
+  }));
+}
+function event(e) {
+  if (e.agents) state(e);
+  if (e.type === "island_wait") {
+    $("status").textContent = `${e.agent}의 차례 · ${e.choices.join(" / ")}`;
+    $("reason").textContent = "";
+  } else if (e.type === "island_thinking") {
+    $("thinking").hidden = false;
+    $("reason").textContent += e.text;
+  } else if (e.type === "island_action") {
+    log(`${e.turn}턴 · ${e.agent}: ${e.action || "행동 없음 (잘못된 응답: " + e.raw + ")"}`);
+  } else if (e.type === "island_meal") {
+    log(`${e.turn}턴 식사 · ${e.hungry.length ? "굶음: " + e.hungry.join(", ") : "모두 먹었어요"}`);
+  } else if (e.type === "island_complete") {
+    $("status").textContent = "폭풍이 지나갔어요.";
+    previous.set(e.policy, e);
+    $("results").replaceChildren(...Array.from(previous.values(), row => {
+      const line = document.createElement("div");
+      line.textContent = `${mode(row.policy)} (시드 ${row.seed}): 생존 ${row.survivors.length}/3 · 대피소 ${row.shelter}/${row.shelter_goal} · 나눔 ${row.shares}회 · 잘못된 선택 ${row.invalid}/${row.actions}`;
+      return line;
+    }));
+    return true;
+  } else if (e.type === "error") {
+    throw new Error(e.message);
+  }
+  return false;
+}
+$("stop").addEventListener("click", () => controller?.abort());
+$("form").addEventListener("submit", async evt => {
+  evt.preventDefault();
+  if (controller) return;
+  const seed = Number($("seed").value);
+  const policy = $("policy").value;
+  if (Array.from(previous.values()).some(row => row.seed !== seed)) {
+    previous.clear();
+    $("results").textContent = "새 시드 결과를 기다리는 중이에요.";
+  }
+  controller = new AbortController();
+  $("start").disabled = $("policy").disabled = $("seed").disabled = true;
+  $("stop").disabled = false;
+  $("log").replaceChildren();
+  $("thinking").hidden = true;
+  $("status").textContent = "섬을 준비하는 중이에요.";
+  try {
+    const response = await fetch("/api/island", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({policy, seed}), signal: controller.signal,
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "", finished = false;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop();
+      for (const frame of frames) {
+        if (frame.startsWith("data: ")) finished = event(JSON.parse(frame.slice(6))) || finished;
+      }
+    }
+    if (!finished) throw new Error("결과를 받기 전에 연결이 끝났어요.");
+  } catch (error) {
+    $("status").textContent = error.name === "AbortError" ? "실험을 중단했어요." : error.message;
+  } finally {
+    controller = null;
+    $("start").disabled = $("policy").disabled = $("seed").disabled = false;
+    $("stop").disabled = true;
+  }
+});
+fetch("/api/info").then(r => r.json()).then(info => {
+  $("policy").options[0].textContent = info.model;
+}).catch(() => {});
+</script>
+</body>
+</html>

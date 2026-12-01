@@ -1,0 +1,66 @@
+"""Rules and baseline tests; no Ollama needed."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from island import Action, Island, NAMES, SHELTER_GOAL, play
+
+
+class IslandTest(unittest.TestCase):
+    def test_resources_and_legal_moves(self):
+        world = Island(42)
+        giver = next(a for a in world.agents.values() if a.food)
+        recipient = next(a for a in world.agents.values() if a.food == 0)
+        share = next(a for a in world.actions(giver.name) if a.target == recipient.name)
+        total = sum(a.food for a in world.agents.values())
+        world.apply(giver.name, share)
+        self.assertEqual(recipient.food, 1)
+        self.assertEqual(sum(a.food for a in world.agents.values()), total)
+        self.assertEqual(world.shares, 1)
+        with self.assertRaises(ValueError):
+            world.apply(giver.name, Action("share", "Give 1 food", giver.name))
+
+    def test_policy_can_finish_with_full_survival(self):
+        events = []
+
+        def choose(name, prompt):
+            del prompt
+            state = events[-2]
+            agent = next(a for a in state["agents"] if a["name"] == name)
+            choices = events[-1]["choices"]
+            target = ("Forage" if agent["food"] <= 1 else
+                      "Build" if any(s.startswith("Build") for s in choices) else "Gather")
+            return str(next(i for i, s in enumerate(choices, 1) if s.startswith(target)))
+
+        report = play(42, "model", choose, events.append)
+        self.assertEqual(report["survivors"], list(NAMES))
+        self.assertEqual(report["shelter"], SHELTER_GOAL)
+        turns = [e["agent"] for e in events if e["type"] == "island_wait"]
+        self.assertEqual(turns[:6], ["Nori", "Mugi", "Sora", "Mugi", "Sora", "Nori"])
+
+    def test_invalid_actions_are_noops_and_cancellation_stops(self):
+        events = []
+        report = play(1, "model", lambda *_: "Build shelter now!", events.append)
+        self.assertEqual((report["invalid"], report["shelter"], report["shares"]), (30, 0, 0))
+        self.assertEqual(report["survivors"], [])
+        calls = []
+
+        def stop(*args):
+            calls.append(args)
+            return "1"
+
+        self.assertIsNone(play(1, "model", stop, lambda _: None, lambda: bool(calls)))
+        self.assertEqual(len(calls), 1)
+
+    def test_cli_random_reproducible_and_offline(self):
+        cmd = [sys.executable, str(Path(__file__).with_name("swarm_test.py")), "--island",
+               "random", "--seed", "42", "--json", "--host", "http://127.0.0.1:1"]
+        first = subprocess.check_output(cmd, text=True, timeout=5)
+        self.assertEqual(first, subprocess.check_output(cmd, text=True, timeout=5))
+        self.assertEqual(json.loads(first)["actions"], 30)
+
+
+if __name__ == "__main__":
+    unittest.main()

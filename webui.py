@@ -2,9 +2,10 @@
 """Local web UI that streams the swarm's conversation as Server-Sent Events."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import queue
 import sys
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlparse
 
 MAX_QUESTION = 4000
@@ -301,6 +302,7 @@ HTML = """<!doctype html>
     <div class="brand">
       <span class="mark" aria-hidden="true">◍</span>
       <h1>Ollama Swarm</h1>
+      <a href="/island">폭풍 전의 섬 →</a>
       <span class="sub">여러 에이전트의 답변을 실시간으로 지켜보세요</span>
     </div>
     <div class="facts">
@@ -804,8 +806,9 @@ HTML = """<!doctype html>
 """
 
 
-def serve(args, ask_swarm, answerer_temperatures):
+def serve(args, ask_swarm, answerer_temperatures, play_island):
     """Serve the UI, streaming one SSE conversation per POST /api/ask."""
+    island_html = Path(__file__).with_name("island.html").read_bytes()
     used_roles = [f"answerer {index}" for index in range(1, args.workers + 1)]
     labels = {role: f"답변자 {index}" for index, role in enumerate(used_roles, start=1)}
     labels.update(ROLE_LABELS)
@@ -847,6 +850,8 @@ def serve(args, ask_swarm, answerer_temperatures):
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
                 self.send_body(200, HTML.encode(), "text/html; charset=utf-8")
+            elif path == "/island":
+                self.send_body(200, island_html, "text/html; charset=utf-8")
             elif path == "/api/info":
                 self.send_json(200, info_payload())
             elif path == "/favicon.ico":
@@ -855,8 +860,12 @@ def serve(args, ask_swarm, answerer_temperatures):
                 self.send_json(404, {"error": "Not found"})
 
         def do_POST(self):
-            if urlparse(self.path).path != "/api/ask":
+            path = urlparse(self.path).path
+            if path not in ("/api/ask", "/api/island"):
                 self.send_json(404, {"error": "Not found"})
+                return
+            if path == "/api/island" and self.headers.get_content_type() != "application/json":
+                self.send_json(415, {"error": "Expected application/json"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -871,6 +880,19 @@ def serve(args, ask_swarm, answerer_temperatures):
             except (ValueError, UnicodeError):
                 self.send_json(400, {"error": "Invalid JSON body"})
                 return
+            if path == "/api/island":
+                if not isinstance(payload, dict):
+                    self.send_json(400, {"error": "Expected an object"})
+                    return
+                seed, policy = payload.get("seed", 42), payload.get("policy", "model")
+                if type(seed) is not int or not 0 <= seed <= 2147483647:
+                    self.send_json(400, {"error": "Seed must be an integer from 0 to 2147483647"})
+                    return
+                if policy not in ("model", "random"):
+                    self.send_json(400, {"error": "Unknown island policy"})
+                    return
+                self.stream_island(policy, seed)
+                return
             question = payload.get("question") if isinstance(payload, dict) else None
             if not isinstance(question, str) or not question.strip():
                 self.send_json(400, {"error": "Question is required"})
@@ -882,17 +904,29 @@ def serve(args, ask_swarm, answerer_temperatures):
             self.stream_ask(question)
 
         def stream_ask(self, question):
+            def run(events, cancelled):
+                events.put({"type": "meta", **info_payload()})
+                report = ask_swarm(args, question, QueueTranscript(events))
+                events.put({
+                    "type": "complete",
+                    "seconds": report["seconds"],
+                    "answer": report["final"]["output"],
+                })
+
+            self.stream_events(run)
+
+        def stream_island(self, policy, seed):
+            self.stream_events(lambda events, cancelled: play_island(
+                args, policy, seed, events.put, cancelled.is_set,
+            ))
+
+        def stream_events(self, run):
             events = queue.Queue()
-            events.put({"type": "meta", **info_payload()})
+            cancelled = Event()
 
             def work():
                 try:
-                    report = ask_swarm(args, question, QueueTranscript(events))
-                    events.put({
-                        "type": "complete",
-                        "seconds": report["seconds"],
-                        "answer": report["final"]["output"],
-                    })
+                    run(events, cancelled)
                 except Exception as exc:  # The stream is the only error channel left.
                     events.put({"type": "error", "message": str(exc)})
                     print(f"web: {exc}", file=sys.stderr, flush=True)
@@ -912,14 +946,20 @@ def serve(args, ask_swarm, answerer_temperatures):
                 self.wfile.write(b": connected\n\n")
                 self.wfile.flush()
                 while True:
-                    event = events.get()
-                    if event is None:
-                        break
-                    data = json.dumps(event, ensure_ascii=False)
-                    self.wfile.write(f"data: {data}\n\n".encode())
+                    try:
+                        event = events.get(timeout=1)
+                    except queue.Empty:
+                        self.wfile.write(b": heartbeat\n\n")
+                    else:
+                        if event is None:
+                            break
+                        data = json.dumps(event, ensure_ascii=False)
+                        self.wfile.write(f"data: {data}\n\n".encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            finally:
+                cancelled.set()
 
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.daemon_threads = True
