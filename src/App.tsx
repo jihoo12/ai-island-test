@@ -120,8 +120,8 @@ export default function App() {
         timeOfDay: current.timeOfDay, instruction: task.instruction,
       });
       if (disposed || outcome === 'cancelled') return;
-      if (outcome === 'error') {
-        // A failed connection stops the entire swarm. Only an explicit user retry restarts it.
+      if (outcome === 'error' || outcome === 'blocked') {
+        // Transport failure or repeated rejected turns stop the swarm until the user restarts it.
         playingRef.current = false;
         setIsPlaying(false);
         updateQueue([]);
@@ -166,7 +166,7 @@ export default function App() {
     // Schedule speakers only. Every turn is generated after observing earlier actual replies.
     updateQueue(Array.from({ length: 2 }, () => RESIDENT_NAMES.map((resident) => ({
       resident,
-      instruction: `Discuss this user topic with the other residents: ${subject}. Choose say, reply to the latest actual speech, and write your own short Korean sentence.`,
+      instruction: `Discuss this user topic with the other residents: ${subject}. Select a say:... value from legal_choices, reply to the latest actual speech, and write your own short Korean sentence in text.`,
     }))).flat());
   }, [invalidate, recordInstruction, updateQueue]);
 
