@@ -25,11 +25,12 @@ class IslandTest(unittest.TestCase):
     def test_policy_can_finish_with_full_survival(self):
         events = []
 
-        def choose(name, prompt):
+        def choose(name, prompt, count):
             del prompt
             state = events[-2]
             agent = next(a for a in state["agents"] if a["name"] == name)
             choices = events[-1]["choices"]
+            self.assertEqual(count, len(choices))
             target = ("Forage" if agent["food"] <= 1 else
                       "Build" if any(s.startswith("Build") for s in choices) else "Gather")
             return str(next(i for i, s in enumerate(choices, 1) if s.startswith(target)))
@@ -62,6 +63,10 @@ class IslandTest(unittest.TestCase):
             Action("share", "Give 1 food to Sora", "Sora"),
         ]
         for raw, expected in [
+            ('{"choice": 2}', 1), ('{ "choice" : 4 }', 3), ("/4", 3), ("/1", 0),
+            ('{"choice": 5}', None), ('{"choice": "2"}', None), ('{"choice": true}', None),
+            ('{"choice": 2, "choice": 3}', None), ('{"choice":-2}', None),
+            ("/5", None), ("/2/3", None), ("/-2", None),
             ("2", 1), ("2.", 1), ("2. Gather (+2 wood)", 1),
             ("3. Build shelter (-2 wood,", 2), ("4. Give 1 food to S", 3),
             ("2) Gather (gain two", 1), ("5. Build shelter", None),

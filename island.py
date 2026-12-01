@@ -9,7 +9,7 @@ NAMES = ("Nori", "Mugi", "Sora")
 SYSTEM = (
     "You are an islander in a turn-based game. Choose exactly one action from the menu "
     "to survive the storm, ideally with the whole group. Resource counters are authoritative. "
-    "Reply with only the menu number, not a resource amount."
+    "Choose a menu entry and return a JSON object with its integer number in the choice field."
 )
 
 
@@ -99,18 +99,25 @@ def observation(world, name, choices):
     )
     menu = "\n".join(f"{i}. {prompt_label(action)}" for i, action in enumerate(choices, 1))
     return (
-        f"You are {name}. Turn {world.turn}/{TURNS}. "
+        f"You are {name}. Turn {world.turn} of {TURNS}. "
         f"The storm hits after turn {TURNS}.\n"
         f"Shelter: {world.shelter}/{SHELTER_GOAL} (shared). "
         "Everyone needs a completed shelter and at most 1 missed meal to survive. "
         "Each eats 1 food after turns 2, 4, 6, 8, 10.\n"
-        f"{stats}\nChoose one action:\n{menu}\nAction number only:"
+        f"{stats}\nChoose one action:\n{menu}\nReturn one JSON object with the chosen menu number in the choice field."
     )
 
 
 def parse_choice(raw, choices):
-    """Read a bare number or a copied, possibly truncated numbered menu line."""
-    match = re.fullmatch(r"([1-5])(?:[.)](?:[ \t]+([^\r\n]+))?)?", raw.strip())
+    """Validate the structured reply or a known unambiguous legacy format."""
+    raw = raw.strip()
+    structured = re.fullmatch(r'\{\s*"choice"\s*:\s*([1-5])\s*\}', raw)
+    slash = re.fullmatch(r"/([1-5])", raw)
+    if structured or slash:
+        index = int((structured or slash)[1]) - 1
+        return index if index < len(choices) else None
+
+    match = re.fullmatch(r"([1-5])(?:[.)](?:[ \t]+([^\r\n]+))?)?", raw)
     if not match:
         return None
     index = int(match[1]) - 1
@@ -149,7 +156,7 @@ def play(seed, policy, choose, emit, cancelled=lambda: False):
                 index = baseline_rng.randrange(len(choices))
                 raw = str(index + 1)
             else:
-                raw = choose(name, observation(world, name, choices))
+                raw = choose(name, observation(world, name, choices), len(choices))
                 index = parse_choice(raw, choices)
             if cancelled():
                 return None

@@ -44,7 +44,10 @@ class WebUITest(unittest.TestCase):
                 cls.requests.append((self.path, payload))
                 system, user = (message["content"] for message in payload["messages"])
                 if "You are an islander" in system:
-                    answer = next(line for line in user.splitlines() if line.startswith("1. "))[:12]
+                    options = [line for line in user.splitlines() if re.match(r"^[1-5]\. ", line)]
+                    schema = payload["format"]
+                    assert schema["properties"]["choice"]["enum"] == list(range(1, len(options) + 1))
+                    answer = json.dumps({"choice": len(options)})
                 elif "You are voting" in system:
                     ballot = json.loads(user)["answers"]
                     answer = f"VOTE: {ballot[0]['id']}\n첫 번째 답이 더 정확해 보여요."
@@ -242,6 +245,9 @@ class WebUITest(unittest.TestCase):
         self.assertTrue(all(path == "/api/chat" and data["model"] == "qwen3:0.6b"
                             for path, data in sent))
         self.assertTrue(all(data["stream"] and data["think"] for _, data in sent))
+        self.assertTrue(all(data["format"]["required"] == ["choice"] for _, data in sent))
+        self.assertTrue(all(len(data["format"]["properties"]["choice"]["enum"]) >= 2
+                            for _, data in sent))
 
     def test_island_rejects_invalid_parameters(self):
         for policy, seed in (("bad", 42), ("model", True), ("model", -1)):

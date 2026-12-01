@@ -113,7 +113,7 @@ def stream_reply(response, emit):
 
 
 def chat(url, model, prompt, timeout, *, emit=None, think=False, system=SYSTEM, limit=None,
-         temperature=0):
+         temperature=0, format_schema=None):
     payload = {
         "model": model,
         "messages": [
@@ -128,6 +128,8 @@ def chat(url, model, prompt, timeout, *, emit=None, think=False, system=SYSTEM, 
             "num_predict": limit if limit is not None else (512 if think else 32),
         },
     }
+    if format_schema is not None:
+        payload["format"] = format_schema
     request = Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     start = perf_counter()
     try:
@@ -429,7 +431,14 @@ def run_questions(args, transcript):
 def play_island(args, policy, seed, emit, cancelled=lambda: False):
     from island import SYSTEM as ISLAND_SYSTEM, play
 
-    def choose(name, prompt):
+    def choose(name, prompt, count):
+        schema = {
+            "type": "object",
+            "properties": {"choice": {"type": "integer", "enum": list(range(1, count + 1))}},
+            "required": ["choice"],
+            "additionalProperties": False,
+        }
+
         def delta(kind, text):
             if args.think and kind == "thinking":
                 emit({"type": "island_thinking", "agent": name, "text": text})
@@ -437,7 +446,8 @@ def play_island(args, policy, seed, emit, cancelled=lambda: False):
         return chat(
             args.host.rstrip("/") + "/api/chat", args.model, prompt, args.timeout,
             emit=delta if args.think else None, think=args.think,
-            system=ISLAND_SYSTEM, limit=256 if args.think else 8, temperature=0.3,
+            system=ISLAND_SYSTEM, limit=512 if args.think else 48, temperature=0.3,
+            format_schema=schema,
         )["output"]
 
     return play(seed, policy, choose, emit, cancelled)
