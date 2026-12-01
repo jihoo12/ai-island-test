@@ -36,6 +36,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type {
+  AiBuildPace,
   AutonomyLevel,
   BuildTool,
   CameraPreset,
@@ -46,10 +47,12 @@ import type {
 } from '../types/sandbox';
 import {
   ACTIVITY_LABELS,
+  BIOME_LABELS,
   getPostedSigns,
   MATERIAL_LABELS,
   RESIDENT_META,
   STRUCTURE_LABELS,
+  WORLD_SIZES,
 } from '../sim/sandboxEngine';
 
 type DockTab = 'observe' | 'chat' | 'build' | 'world' | 'log';
@@ -59,7 +62,7 @@ interface ControlDockProps {
   isPlaying: boolean;
   speed: number;
   autonomy: AutonomyLevel;
-  creativeAi: boolean;
+  aiBuildPace: AiBuildPace;
   activeTool: BuildTool;
   customSignText: string;
   timeOfDay: TimeOfDay;
@@ -74,7 +77,7 @@ interface ControlDockProps {
   onStepOnce: () => void;
   onChangeSpeed: (speed: number) => void;
   onChangeAutonomy: (level: AutonomyLevel) => void;
-  onToggleCreativeAi: () => void;
+  onChangeAiBuildPace: (pace: AiBuildPace) => void;
   onTriggerFestival: () => void;
   onStartConversation: (topic?: string) => void;
   onNewIsland: (seed: number, size: number) => void;
@@ -129,6 +132,12 @@ const AUTONOMY_OPTIONS: Array<{ id: AutonomyLevel; label: string }> = [
   { id: 'lively', label: '활발' },
 ];
 
+const BUILD_PACE_OPTIONS: Array<{ id: AiBuildPace; label: string; title: string }> = [
+  { id: 'off', label: '끔', title: 'AI 자동 건축을 끄고 탐험·대화만 진행합니다' },
+  { id: 'relaxed', label: '여유', title: '충분한 간격과 여백을 두고 천천히 꾸밉니다' },
+  { id: 'active', label: '활발', title: '여백을 지키며 조금 더 자주 마을을 키웁니다' },
+];
+
 const QUICK_TOPICS = ['새 건축 아이디어', '바다와 낚시', '오늘 기분'];
 
 export const ControlDock: React.FC<ControlDockProps> = ({
@@ -136,7 +145,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   isPlaying,
   speed,
   autonomy,
-  creativeAi,
+  aiBuildPace,
   activeTool,
   customSignText,
   timeOfDay,
@@ -151,7 +160,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onStepOnce,
   onChangeSpeed,
   onChangeAutonomy,
-  onToggleCreativeAi,
+  onChangeAiBuildPace,
   onTriggerFestival,
   onStartConversation,
   onNewIsland,
@@ -297,12 +306,16 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   ({selectedTarget.x}, {selectedTarget.y})
                 </span>
                 <span className="text-[#798f84]">·</span>
+                <span className="text-[#a4bfb2] shrink-0">{BIOME_LABELS[selectedTile.biome]}</span>
+                <span className="text-[#798f84]">·</span>
                 <span className="text-[#eef5f0] font-medium truncate">
                   {selectedTile.structure
                     ? `${STRUCTURE_LABELS[selectedTile.structure]}${selectedTile.text ? ` — "${selectedTile.text}"` : ''}`
                     : selectedTile.item
                       ? `${MATERIAL_LABELS[selectedTile.item]} 재료`
-                      : '빈 잔디 타일'}
+                      : selectedTile.biome === 'water'
+                        ? '잔잔한 연못 물결'
+                        : '비어 있는 지형'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -421,7 +434,9 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             <span className="font-mono-num">행동 {world.step}회</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-num">
-              {hoveredTile ? `타일 (${hoveredTile.x}, ${hoveredTile.y})` : `${world.size}×${world.size} 섬`}
+              {hoveredTile && world.board[hoveredTile.y]?.[hoveredTile.x]
+                ? `${BIOME_LABELS[world.board[hoveredTile.y][hoveredTile.x].biome]} (${hoveredTile.x}, ${hoveredTile.y})`
+                : `${world.size}×${world.size} 오픈월드`}
             </span>
           </div>
         </div>
@@ -474,7 +489,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   </div>
                 </div>
 
-                {/* Autonomy level + Creative AI + Festival */}
+                {/* Autonomy level + AI Build Pace + Festival */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
                     {AUTONOMY_OPTIONS.map((opt) => (
@@ -493,19 +508,25 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={onToggleCreativeAi}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      creativeAi
-                        ? 'bg-[#1d352d] border-[#53b88d]/60 text-[#e6f6ee]'
-                        : 'bg-[#172220] border-white/10 text-[#9bb0a5]'
-                    }`}
-                    title="켜면 주민들이 재료 제약 없이 자유롭게 섬을 꾸밉니다"
-                  >
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>무한 창작 AI {creativeAi ? '켬' : '끔'}</span>
-                  </button>
+                  <div className="flex items-center gap-1 bg-[#0b1110] pl-2 pr-1 py-1 rounded-xl border border-white/6">
+                    <Wand2 className="w-3.5 h-3.5 text-[#7ccfb0] shrink-0" />
+                    <span className="text-[11px] text-[#8ea398] pr-1 whitespace-nowrap">AI 건축</span>
+                    {BUILD_PACE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeAiBuildPace(opt.id)}
+                        title={opt.title}
+                        className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          aiBuildPace === opt.id
+                            ? 'bg-[#285c4b] text-white'
+                            : 'text-[#8ba196] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
 
                   <button
                     type="button"
@@ -752,10 +773,10 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 </div>
               </div>
 
-              {/* Island Size & Audio/Labels */}
+              {/* Open-World Size & Audio/Labels */}
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-1 bg-[#0b1110] p-1 rounded-xl border border-white/6">
-                  {[5, 7].map((sz) => (
+                  {WORLD_SIZES.map((sz) => (
                     <button
                       key={sz}
                       type="button"

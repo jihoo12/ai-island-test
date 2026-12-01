@@ -2,6 +2,8 @@ export type ResidentName = 'Nori' | 'Mugi' | 'Sora';
 
 export type MaterialKind = '' | 'wood' | 'stone';
 
+export type TileBiome = 'sand' | 'meadow' | 'forest' | 'hill' | 'water';
+
 export type StructureKind =
   | ''
   | 'path'
@@ -37,6 +39,8 @@ export type CameraPreset = 'overview' | 'isometric' | 'close' | 'follow';
 
 export type AutonomyLevel = 'calm' | 'free' | 'lively';
 
+export type AiBuildPace = 'off' | 'relaxed' | 'active';
+
 export type ResidentActivity =
   | 'idle'
   | 'walk'
@@ -58,12 +62,15 @@ export interface TileData {
   structure: StructureKind;
   text: string;
   variant: number;
+  /** Stepped voxel-style terrain height: 0 = shoreline/lowland, 1 = meadow/forest, 2 = highland hill */
+  elevation: number;
+  biome: TileBiome;
   builtAt?: number;
 }
 
 export interface ActorData {
   name: ResidentName;
-  /** Continuous coordinates in grid space (can step outside 0..size-1 onto the beach & pier!) */
+  /** Continuous coordinates in grid space (can step outside 0..size-1 onto the surrounding beach & pier) */
   x: number;
   y: number;
   prevX: number;
@@ -85,6 +92,8 @@ export interface ActorData {
   lastAction?: string;
   /** Timestamp when this resident is ready to decide their next spontaneous action */
   nextDecisionAt: number;
+  /** Timestamp of this resident's last AI construction (prevents build spam) */
+  lastBuiltAt?: number;
 }
 
 export interface LogEntry {
@@ -145,6 +154,8 @@ export interface IslandWorldState {
   logs: LogEntry[];
   speechHistory: ChatMessage[];
   activeConversation?: ActiveConversation;
+  /** Global timestamp of last AI-initiated build to preserve open meadows & calm pacing */
+  lastAiBuildAt?: number;
   lastUserAction?: {
     x: number;
     y: number;

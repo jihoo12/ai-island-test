@@ -33,11 +33,13 @@ import { createGrassTexture, createSandTexture } from './textures';
 
 export const TILE_SIZE = 1.95;
 const GROUND_Y = 0.0;
+const TILE_STEP_Y = 0.42;
 
 // Module-scope reusable scratch objects (Zero GC inside render loop!)
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
+const _vec3D = new THREE.Vector3();
 const _colorA = new THREE.Color();
 const _colorB = new THREE.Color();
 const _dummy = new THREE.Object3D();
@@ -64,10 +66,10 @@ const ATMOSPHERES: Record<TimeOfDay, AtmosphereConfig> = {
   morning: {
     sky: 0xcbe3eb,
     fog: 0xd4e6eb,
-    fogDensity: 0.011,
+    fogDensity: 0.0062,
     sunColor: 0xffe2be,
     sunIntensity: 2.0,
-    sunPos: [18, 16, 14],
+    sunPos: [28, 24, 20],
     hemiSky: 0x9bd1ef,
     hemiGround: 0x62734e,
     hemiIntensity: 0.92,
@@ -81,10 +83,10 @@ const ATMOSPHERES: Record<TimeOfDay, AtmosphereConfig> = {
   day: {
     sky: 0x9ecce8,
     fog: 0xb7d9ec,
-    fogDensity: 0.0095,
+    fogDensity: 0.0052,
     sunColor: 0xfff4dd,
     sunIntensity: 2.35,
-    sunPos: [14, 24, 12],
+    sunPos: [24, 34, 18],
     hemiSky: 0x98d0f7,
     hemiGround: 0x5c7548,
     hemiIntensity: 0.95,
@@ -98,10 +100,10 @@ const ATMOSPHERES: Record<TimeOfDay, AtmosphereConfig> = {
   sunset: {
     sky: 0xd98a6c,
     fog: 0xd99272,
-    fogDensity: 0.013,
+    fogDensity: 0.0072,
     sunColor: 0xffa45b,
     sunIntensity: 2.2,
-    sunPos: [-22, 8.5, 11],
+    sunPos: [-32, 13, 16],
     hemiSky: 0xf4a882,
     hemiGround: 0x4b3f44,
     hemiIntensity: 0.78,
@@ -115,10 +117,10 @@ const ATMOSPHERES: Record<TimeOfDay, AtmosphereConfig> = {
   night: {
     sky: 0x101c2b,
     fog: 0x112031,
-    fogDensity: 0.014,
+    fogDensity: 0.008,
     sunColor: 0x9abde8,
     sunIntensity: 0.82,
-    sunPos: [-12, 20, -14],
+    sunPos: [-22, 28, -22],
     hemiSky: 0x385880,
     hemiGround: 0x1a2623,
     hemiIntensity: 0.58,
@@ -212,11 +214,13 @@ export class IslandSceneManager {
 
   // State tracking
   private currentSize = 0;
+  private currentTerrainKey = '';
   private worldSnapshot: IslandWorldState | null = null;
   private tileVisuals = new Map<string, TileVisualRecord>();
   private residentAnims = new Map<ResidentName, ResidentAnimState>();
-  private tileHitMeshes: THREE.Mesh[] = [];
+  private tileHitInst: THREE.InstancedMesh | null = null;
   private residentHitMeshes: THREE.Mesh[] = [];
+  private pressedKeys = new Set<string>();
   private clouds: Array<{ mesh: THREE.Group; speed: number; radius: number; angle: number; y: number }> = [];
   private birds: Array<{ mesh: THREE.Group; leftWing: THREE.Mesh; rightWing: THREE.Mesh; angle: number; radius: number; y: number; speed: number }> = [];
   private grassTexture: THREE.CanvasTexture;
@@ -227,8 +231,8 @@ export class IslandSceneManager {
   private cameraPreset: CameraPreset = 'overview';
   private followTarget: ResidentName = 'Nori';
   private cameraTransitionActive = false;
-  private desiredCamPos = new THREE.Vector3(11.5, 9.8, 12.2);
-  private desiredTarget = new THREE.Vector3(0, 0.4, 0);
+  private desiredCamPos = new THREE.Vector3(20.5, 16.5, 22.0);
+  private desiredTarget = new THREE.Vector3(0, 0.5, 0);
   private selectedTarget: SelectedTarget | null = null;
 
   // Interaction & Raycasting
@@ -286,17 +290,18 @@ export class IslandSceneManager {
     pmrem.dispose();
 
     // Camera
-    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.25, 220);
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.25, 360);
     this.camera.position.copy(this.desiredCamPos);
 
-    // OrbitControls
+    // OrbitControls with generous open-world panning & zoom
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.065;
-    this.controls.maxPolarAngle = Math.PI * 0.465;
-    this.controls.minPolarAngle = 0.22;
+    this.controls.screenSpacePanning = false;
+    this.controls.maxPolarAngle = Math.PI * 0.468;
+    this.controls.minPolarAngle = 0.2;
     this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 30;
+    this.controls.maxDistance = 68;
     this.controls.target.copy(this.desiredTarget);
     this.controls.addEventListener('start', () => {
       // Never fight manual user camera drag
@@ -312,14 +317,14 @@ export class IslandSceneManager {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 55;
-    const shadowBound = 14;
+    this.sunLight.shadow.camera.far = 110;
+    const shadowBound = 24;
     this.sunLight.shadow.camera.left = -shadowBound;
     this.sunLight.shadow.camera.right = shadowBound;
     this.sunLight.shadow.camera.top = shadowBound;
     this.sunLight.shadow.camera.bottom = -shadowBound;
     this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
     this.hemiLight = new THREE.HemisphereLight(
@@ -371,7 +376,7 @@ export class IslandSceneManager {
 
   private buildOceanAndSky() {
     // Shimmering endless ocean extending past fog horizon with PBR wave displacement
-    const waterGeo = new THREE.PlaneGeometry(240, 240, 64, 64);
+    const waterGeo = new THREE.PlaneGeometry(380, 380, 72, 72);
     waterGeo.rotateX(-Math.PI / 2);
 
     this.waterMaterial = new THREE.MeshPhysicalMaterial({
@@ -411,7 +416,7 @@ export class IslandSceneManager {
 
     // Deep seabed beneath water so shallow water glows naturally
     const seabed = new THREE.Mesh(
-      new THREE.CircleGeometry(110, 32),
+      new THREE.CircleGeometry(180, 36),
       new THREE.MeshStandardMaterial({ color: 0x1a4c5e, roughness: 0.96 }),
     );
     seabed.rotation.x = -Math.PI / 2;
@@ -543,25 +548,43 @@ export class IslandSceneManager {
     this.scene.add(this.hoverRing, this.selectRing);
   }
 
+  private tileSurfaceY(gx: number, gy: number): number {
+    if (!this.worldSnapshot) return GROUND_Y;
+    const tile = this.worldSnapshot.board[gy]?.[gx];
+    if (!tile) return GROUND_Y;
+    if (tile.biome === 'water') return -0.18;
+    return tile.elevation * TILE_STEP_Y;
+  }
+
   private groundHeightAt(wx: number, wz: number, size: number): number {
-    const boardSpan = size * TILE_SIZE;
-    const plateauRadius = boardSpan * 0.72 + 1.4;
-    const dist = Math.hypot(wx, wz);
-    if (dist <= plateauRadius - 0.15) {
-      return GROUND_Y;
+    const half = (size - 1) / 2;
+    const gxFloat = wx / TILE_SIZE + half;
+    const gyFloat = wz / TILE_SIZE + half;
+    const rx = Math.round(gxFloat);
+    const ry = Math.round(gyFloat);
+
+    // Inside the terraced Minecraft-style open-world tile grid
+    if (this.worldSnapshot && rx >= 0 && rx < size && ry >= 0 && ry < size) {
+      return this.tileSurfaceY(rx, ry);
     }
+
+    const boardSpan = size * TILE_SIZE;
+    const plateauRadius = boardSpan * 0.68 + 1.4;
+    const dist = Math.hypot(wx, wz);
+
     // Check if standing on south-east wooden pier (rotated +0.25 rad around Y)
     const angle = Math.atan2(wz, wx);
     const pierAngle = Math.PI / 2 - 0.25;
     let angleDiff = angle - pierAngle;
     while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
     while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-    if (Math.abs(angleDiff) < 0.22 && dist > plateauRadius + 0.6) {
+    if (Math.abs(angleDiff) < 0.2 && dist > plateauRadius + 0.4) {
       return -0.28;
     }
-    // Sloping sandy beach rim
-    const t = THREE.MathUtils.clamp((dist - (plateauRadius - 0.15)) / 1.5, 0, 1);
-    return THREE.MathUtils.lerp(GROUND_Y, -0.22, t);
+
+    // Sloping sandy beach rim outside the open-world grid
+    const t = THREE.MathUtils.clamp((dist - (boardSpan * 0.52)) / 2.2, 0, 1);
+    return THREE.MathUtils.lerp(GROUND_Y, -0.24, t);
   }
 
   private gridToWorld(gx: number, gy: number, size: number, out: THREE.Vector3): THREE.Vector3 {
@@ -571,28 +594,40 @@ export class IslandSceneManager {
     return out.set(wx, this.groundHeightAt(wx, wz, size), wz);
   }
 
-  /** Rebuild organic coastal island terrain & playable grid pads when grid size changes. */
-  private rebuildIslandTerrain(size: number) {
+  /** Rebuild Minecraft-style terraced open-world island terrain & InstancedMesh blocks when size or seed changes. */
+  private rebuildIslandTerrain(world: IslandWorldState) {
+    const size = world.size;
     this.currentSize = size;
+    this.currentTerrainKey = `${world.size}:${world.seed}`;
 
     // Clear old terrain & tile pads
     this.disposeGroupChildren(this.terrainGroup);
     this.disposeGroupChildren(this.tilePadsGroup);
-    this.tileHitMeshes = [];
+    this.tileHitInst = null;
 
     const boardSpan = size * TILE_SIZE;
-    const plateauRadius = boardSpan * 0.72 + 1.4;
-    const beachRadius = plateauRadius + 3.4;
+    const plateauRadius = boardSpan * 0.68 + 1.4;
+    const beachRadius = plateauRadius + 4.0;
 
-    // 1. Sloping coastal sandy beach shelf
-    const beachGeo = new THREE.CylinderGeometry(plateauRadius + 1.35, beachRadius, 0.92, 40, 3);
+    // Scale sun shadow frustum & orbit maxDistance to fit 12x12, 16x16, or 24x24 open world cleanly
+    const shadowBound = boardSpan * 0.68 + 4;
+    this.sunLight.shadow.camera.left = -shadowBound;
+    this.sunLight.shadow.camera.right = shadowBound;
+    this.sunLight.shadow.camera.top = shadowBound;
+    this.sunLight.shadow.camera.bottom = -shadowBound;
+    this.sunLight.shadow.camera.far = Math.max(100, boardSpan * 2.4);
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.controls.maxDistance = Math.max(46, boardSpan * 1.48);
+
+    // 1. Wide sloping coastal sandy beach shelf beneath the voxel-terraced island
+    const beachGeo = new THREE.CylinderGeometry(plateauRadius + 1.6, beachRadius, 0.92, 48, 2);
     const bPos = beachGeo.attributes.position;
     for (let i = 0; i < bPos.count; i++) {
       const vx = bPos.getX(i);
       const vy = bPos.getY(i);
       const vz = bPos.getZ(i);
       const angle = Math.atan2(vz, vx);
-      const wobble = 1 + Math.sin(angle * 3) * 0.06 + Math.cos(angle * 5 + 0.8) * 0.04;
+      const wobble = 1 + Math.sin(angle * 3) * 0.045 + Math.cos(angle * 5 + 0.8) * 0.03;
       bPos.setXYZ(i, vx * wobble, vy, vz * wobble);
     }
     beachGeo.computeVertexNormals();
@@ -602,61 +637,37 @@ export class IslandSceneManager {
       metalness: 0.0,
     });
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
-    beachMesh.position.y = -0.62;
+    beachMesh.position.y = -0.68;
     beachMesh.receiveShadow = true;
     this.terrainGroup.add(beachMesh);
 
     // 2. Translucent shoreline foam ring
-    const foamGeo = new THREE.RingGeometry(beachRadius - 0.5, beachRadius + 0.85, 48);
+    const foamGeo = new THREE.RingGeometry(beachRadius - 0.6, beachRadius + 0.95, 56);
     foamGeo.rotateX(-Math.PI / 2);
     const foamMat = new THREE.MeshBasicMaterial({
       color: 0xeaf8fb,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.32,
       depthWrite: false,
     });
     const foamMesh = new THREE.Mesh(foamGeo, foamMat);
-    foamMesh.position.y = -0.58;
+    foamMesh.position.y = -0.6;
     this.terrainGroup.add(foamMesh);
 
-    // 3. Raised lush meadow plateau (flat top at y = -0.02 so tile pads sit cleanly at y = 0)
-    const meadowGeo = new THREE.CylinderGeometry(plateauRadius, plateauRadius + 1.1, 0.44, 36, 1);
-    const mPos = meadowGeo.attributes.position;
-    for (let i = 0; i < mPos.count; i++) {
-      const vx = mPos.getX(i);
-      const vy = mPos.getY(i);
-      const vz = mPos.getZ(i);
-      const angle = Math.atan2(vz, vx);
-      const wobble = 1 + Math.sin(angle * 4 + 0.5) * 0.045 + Math.cos(angle * 7) * 0.025;
-      mPos.setXYZ(i, vx * wobble, vy, vz * wobble);
-    }
-    meadowGeo.computeVertexNormals();
-    const meadowMat = new THREE.MeshStandardMaterial({
-      map: this.grassTexture,
-      color: 0x9ec47b,
-      roughness: 0.9,
-      metalness: 0.0,
-    });
-    const meadowMesh = new THREE.Mesh(meadowGeo, meadowMat);
-    meadowMesh.position.y = -0.24;
-    meadowMesh.receiveShadow = true;
-    meadowMesh.castShadow = true;
-    this.terrainGroup.add(meadowMesh);
-
-    // 4. Charming wooden pier/jetty on the south-east shore
+    // 3. Charming wooden pier/jetty on the south-east shore
     const jetty = new THREE.Group();
-    const jettyZ = beachRadius - 1.1;
-    const deckPlankGeo = new THREE.BoxGeometry(1.7, 0.09, 0.34);
-    for (let i = 0; i < 8; i++) {
+    const jettyZ = beachRadius - 1.3;
+    const deckPlankGeo = new THREE.BoxGeometry(1.75, 0.09, 0.36);
+    for (let i = 0; i < 9; i++) {
       const plank = new THREE.Mesh(deckPlankGeo, i % 2 === 0 ? this.palette.woodPlank : this.palette.woodDark);
-      plank.position.set(0, -0.34, jettyZ + i * 0.38);
+      plank.position.set(0, -0.34, jettyZ + i * 0.4);
       plank.castShadow = true;
       plank.receiveShadow = true;
       jetty.add(plank);
     }
     const pilingGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.5, 8);
-    for (const px of [-0.72, 0.72]) {
-      for (const pz of [jettyZ + 0.4, jettyZ + 1.5, jettyZ + 2.6]) {
+    for (const px of [-0.74, 0.74]) {
+      for (const pz of [jettyZ + 0.4, jettyZ + 1.6, jettyZ + 2.8]) {
         const post = new THREE.Mesh(pilingGeo, this.palette.bark);
         post.position.set(px, -0.82, pz);
         post.castShadow = true;
@@ -666,14 +677,20 @@ export class IslandSceneManager {
     jetty.rotation.y = 0.25;
     this.terrainGroup.add(jetty);
 
-    // 5. Distant scenic rocky islets for natural ocean horizon framing
+    // 4. Distant scenic rocky islets pushed cleanly past the open-world shoreline
+    const isletDist = beachRadius + 18;
     const isletConfigs: Array<[number, number, number, number]> = [
-      [-26, -22, 5.2, 2.4],
-      [28, -19, 4.4, 2.0],
-      [25, 22, 3.8, 1.6],
-      [-29, 17, 6.0, 2.8],
+      [-isletDist * 0.85, -isletDist * 0.72, 6.2, 2.8],
+      [isletDist * 0.92, -isletDist * 0.62, 5.4, 2.3],
+      [isletDist * 0.82, isletDist * 0.74, 4.8, 1.9],
+      [-isletDist * 0.94, isletDist * 0.58, 7.0, 3.2],
     ];
     const rockIsletGeo = new THREE.DodecahedronGeometry(1, 1);
+    const isletCapMat = new THREE.MeshStandardMaterial({
+      map: this.grassTexture,
+      color: 0x8eb86d,
+      roughness: 0.9,
+    });
     for (const [ix, iz, rx, ry] of isletConfigs) {
       const islet = new THREE.Mesh(rockIsletGeo, this.palette.stoneDark);
       islet.scale.set(rx, ry, rx * 0.85);
@@ -681,101 +698,33 @@ export class IslandSceneManager {
       islet.rotation.y = ix * 0.3;
       this.terrainGroup.add(islet);
 
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(rx * 0.55, rx * 0.78, 0.5, 9), meadowMat);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(rx * 0.55, rx * 0.78, 0.5, 9), isletCapMat);
       cap.position.set(ix, ry * 0.55 - 0.4, iz);
       this.terrainGroup.add(cap);
     }
 
-    // 6. Instanced perimeter pines, coastal boulders & grass tufts (with ±15% scale & tint variation!)
-    const perimeterTreeCount = 26;
-    const trunkInst = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.09, 0.14, 0.9, 7),
-      this.palette.bark,
-      perimeterTreeCount,
-    );
-    const crownLowInst = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.68, 1.05, 7),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 }),
-      perimeterTreeCount,
-    );
-    const crownHighInst = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.46, 0.88, 7),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
-      perimeterTreeCount,
-    );
-    trunkInst.castShadow = true;
-    crownLowInst.castShadow = true;
-    crownHighInst.castShadow = true;
-    crownLowInst.receiveShadow = true;
-
-    let seed = 8821 + size * 31;
+    // 5. Instanced coastal boulders along outer sandy beach rim
+    let seed = 8821 + world.seed * 17 + size * 31;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
-    const gridHalfSpan = (size * TILE_SIZE) / 2 + 0.85;
-    let placedTrees = 0;
-    for (let i = 0; i < 80 && placedTrees < perimeterTreeCount; i++) {
-      const angle = (i / 36) * Math.PI * 2 + rand() * 0.25;
-      // Leave the south-east jetty view clean & inviting
-      if (angle > 0.85 && angle < 1.85) continue;
-      const dist = plateauRadius - 0.55 + (rand() - 0.5) * 1.25;
-      const tx = Math.cos(angle) * dist;
-      const tz = Math.sin(angle) * dist;
-      if (Math.abs(tx) < gridHalfSpan && Math.abs(tz) < gridHalfSpan) continue;
-
-      const s = 0.85 + rand() * 0.34;
-      _dummy.position.set(tx, 0.32 * s - 0.04, tz);
-      _dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      _dummy.scale.set(s, s, s);
-      _dummy.updateMatrix();
-      trunkInst.setMatrixAt(placedTrees, _dummy.matrix);
-
-      _dummy.position.set(tx, 1.02 * s, tz);
-      _dummy.updateMatrix();
-      crownLowInst.setMatrixAt(placedTrees, _dummy.matrix);
-
-      _dummy.position.set(tx, 1.56 * s, tz);
-      _dummy.updateMatrix();
-      crownHighInst.setMatrixAt(placedTrees, _dummy.matrix);
-
-      _colorA.setHSL(0.36 + (rand() - 0.5) * 0.05, 0.38, 0.26 + rand() * 0.1);
-      crownLowInst.setColorAt(placedTrees, _colorA);
-      _colorB.setHSL(0.35 + (rand() - 0.5) * 0.05, 0.42, 0.34 + rand() * 0.1);
-      crownHighInst.setColorAt(placedTrees, _colorB);
-
-      placedTrees++;
-    }
-    trunkInst.count = placedTrees;
-    crownLowInst.count = placedTrees;
-    crownHighInst.count = placedTrees;
-    trunkInst.instanceMatrix.needsUpdate = true;
-    crownLowInst.instanceMatrix.needsUpdate = true;
-    crownHighInst.instanceMatrix.needsUpdate = true;
-    if (crownLowInst.instanceColor) crownLowInst.instanceColor.needsUpdate = true;
-    if (crownHighInst.instanceColor) crownHighInst.instanceColor.needsUpdate = true;
-    trunkInst.computeBoundingSphere();
-    crownLowInst.computeBoundingSphere();
-    crownHighInst.computeBoundingSphere();
-    this.terrainGroup.add(trunkInst, crownLowInst, crownHighInst);
-
-    // Instanced coastal boulders along beach rim
-    const rockCount = 28;
+    const rockCount = Math.min(48, Math.round(size * 2.2));
     const rockInst = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(0.45, 0),
+      new THREE.DodecahedronGeometry(0.48, 0),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }),
       rockCount,
     );
     rockInst.castShadow = true;
     rockInst.receiveShadow = true;
     for (let i = 0; i < rockCount; i++) {
-      const angle = (i / rockCount) * Math.PI * 2 + rand() * 0.18;
-      const dist = plateauRadius + 1.0 + rand() * 1.9;
-      const sx = 0.7 + rand() * 0.9;
+      const angle = (i / rockCount) * Math.PI * 2 + rand() * 0.16;
+      const dist = plateauRadius + 1.2 + rand() * 2.3;
+      const sx = 0.75 + rand() * 0.95;
       const sy = 0.45 + rand() * 0.55;
-      const sz = 0.7 + rand() * 0.8;
-      _dummy.position.set(Math.cos(angle) * dist, -0.34 + sy * 0.12, Math.sin(angle) * dist);
+      const sz = 0.75 + rand() * 0.85;
+      _dummy.position.set(Math.cos(angle) * dist, -0.38 + sy * 0.12, Math.sin(angle) * dist);
       _dummy.rotation.set(rand() * 2, rand() * 3, rand() * 2);
       _dummy.scale.set(sx, sy, sz);
       _dummy.updateMatrix();
@@ -788,49 +737,140 @@ export class IslandSceneManager {
     rockInst.computeBoundingSphere();
     this.terrainGroup.add(rockInst);
 
-    // 7. Playable subtle beveled turf tiles + dedicated layer-1 raycast hit planes
-    const tileMatLight = new THREE.MeshStandardMaterial({
+    // 6. HIGH-PERFORMANCE MINECRAFT-STYLE TERRACED OPEN-WORLD VOXEL BLOCKS (InstancedMesh!)
+    const totalTiles = size * size;
+    const half = (size - 1) / 2;
+
+    // Vertical earthen/sand/stone block columns underneath every tile
+    const baseGeo = new THREE.BoxGeometry(TILE_SIZE - 0.02, 1.0, TILE_SIZE - 0.02);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.93,
+      metalness: 0.0,
+    });
+    const baseInst = new THREE.InstancedMesh(baseGeo, baseMat, totalTiles);
+    baseInst.castShadow = true;
+    baseInst.receiveShadow = true;
+
+    // Crisp top turf / sand / highland stone cap slab (ALSO acts as our O(1) layer-1 raycast target!)
+    const capGeo = new THREE.BoxGeometry(TILE_SIZE - 0.01, 0.14, TILE_SIZE - 0.01);
+    const capMat = new THREE.MeshStandardMaterial({
       map: this.grassTexture,
-      color: 0xaad07f,
+      color: 0xffffff,
       roughness: 0.88,
       metalness: 0.0,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     });
-    const tileMatDark = new THREE.MeshStandardMaterial({
-      map: this.grassTexture,
-      color: 0x99c372,
-      roughness: 0.9,
-      metalness: 0.0,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-    const padGeo = new THREE.BoxGeometry(TILE_SIZE - 0.08, 0.06, TILE_SIZE - 0.08);
-    const hitGeo = new THREE.PlaneGeometry(TILE_SIZE, TILE_SIZE);
-    hitGeo.rotateX(-Math.PI / 2);
+    const capInst = new THREE.InstancedMesh(capGeo, capMat, totalTiles);
+    capInst.receiveShadow = true;
+    capInst.castShadow = false;
+    capInst.layers.enable(1); // Visible on layer 0 AND raycastable on layer 1!
+
+    // Translucent shimmering water blocks for inland ponds
+    const pondTiles: Array<{ wx: number; wz: number }> = [];
 
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        this.gridToWorld(x, y, size, _vec3A);
-        const pad = new THREE.Mesh(padGeo, (x + y) % 2 === 0 ? tileMatLight : tileMatDark);
-        pad.position.set(_vec3A.x, -0.015, _vec3A.z);
-        pad.receiveShadow = true;
-        this.tilePadsGroup.add(pad);
+        const idx = y * size + x;
+        const tile = world.board[y][x];
+        const wx = (x - half) * TILE_SIZE;
+        const wz = (y - half) * TILE_SIZE;
+        const checker = (x + y) % 2 === 0 ? 0.018 : -0.018;
 
-        // Layer-1 proxy hit plane for fast raycasting
-        const hit = new THREE.Mesh(hitGeo, hitMat);
-        hit.position.set(_vec3A.x, 0.02, _vec3A.z);
-        hit.layers.set(1);
-        hit.userData = { kind: 'tile', x, y };
-        this.tilePadsGroup.add(hit);
-        this.tileHitMeshes.push(hit);
+        if (tile.biome === 'water') {
+          // Recessed sandy pond bed beneath translucent water surface
+          const bedTopY = -0.52;
+          const baseH = 0.55;
+          _dummy.position.set(wx, bedTopY - baseH * 0.5, wz);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(1, baseH, 1);
+          _dummy.updateMatrix();
+          baseInst.setMatrixAt(idx, _dummy.matrix);
+          _colorA.setHex(0x887f64);
+          baseInst.setColorAt(idx, _colorA);
+
+          // Cap acts as thin clickable pond-surface plane at y = -0.18
+          _dummy.position.set(wx, -0.25, wz);
+          _dummy.scale.set(1, 0.4, 1);
+          _dummy.updateMatrix();
+          capInst.setMatrixAt(idx, _dummy.matrix);
+          _colorB.setHex(0x3a9eb3);
+          capInst.setColorAt(idx, _colorB);
+
+          pondTiles.push({ wx, wz });
+        } else {
+          const topY = tile.elevation * TILE_STEP_Y;
+          const bottomY = -0.78;
+          const colHeight = Math.max(0.2, topY - 0.11 - bottomY);
+
+          _dummy.position.set(wx, bottomY + colHeight * 0.5, wz);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(1, colHeight, 1);
+          _dummy.updateMatrix();
+          baseInst.setMatrixAt(idx, _dummy.matrix);
+
+          if (tile.biome === 'sand') {
+            _colorA.setHSL(0.11, 0.34, 0.62 + checker * 0.5);
+          } else if (tile.biome === 'hill') {
+            _colorA.setHSL(0.08, 0.14, 0.42 + checker * 0.5);
+          } else {
+            _colorA.setHSL(0.075, 0.34, 0.34 + checker * 0.5);
+          }
+          baseInst.setColorAt(idx, _colorA);
+
+          _dummy.position.set(wx, topY - 0.07, wz);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          capInst.setMatrixAt(idx, _dummy.matrix);
+
+          if (tile.biome === 'sand') {
+            _colorB.setHSL(0.115, 0.42, 0.72 + checker);
+          } else if (tile.biome === 'forest') {
+            _colorB.setHSL(0.32, 0.38, 0.46 + checker);
+          } else if (tile.biome === 'hill') {
+            _colorB.setHSL(0.25, 0.34, 0.56 + checker);
+          } else {
+            _colorB.setHSL(0.27, 0.42, 0.58 + checker);
+          }
+          capInst.setColorAt(idx, _colorB);
+        }
       }
     }
 
-    // Adjust camera framing smoothly for 5x5 vs 7x7
+    baseInst.instanceMatrix.needsUpdate = true;
+    if (baseInst.instanceColor) baseInst.instanceColor.needsUpdate = true;
+    baseInst.computeBoundingSphere();
+
+    capInst.instanceMatrix.needsUpdate = true;
+    if (capInst.instanceColor) capInst.instanceColor.needsUpdate = true;
+    capInst.computeBoundingSphere();
+
+    this.tileHitInst = capInst;
+    this.tilePadsGroup.add(baseInst, capInst);
+
+    if (pondTiles.length > 0) {
+      const pondGeo = new THREE.BoxGeometry(TILE_SIZE, 0.24, TILE_SIZE);
+      const pondMat = new THREE.MeshPhysicalMaterial({
+        color: 0x3eb6cb,
+        roughness: 0.12,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.74,
+        clearcoat: 0.9,
+      });
+      const pondInst = new THREE.InstancedMesh(pondGeo, pondMat, pondTiles.length);
+      pondTiles.forEach((p, i) => {
+        _dummy.position.set(p.wx, -0.3, p.wz);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        pondInst.setMatrixAt(i, _dummy.matrix);
+      });
+      pondInst.instanceMatrix.needsUpdate = true;
+      pondInst.computeBoundingSphere();
+      this.tilePadsGroup.add(pondInst);
+    }
+
+    // Adjust camera framing smoothly for the open-world size
     this.applyCameraPreset(this.cameraPreset, false);
   }
 
@@ -838,8 +878,9 @@ export class IslandSceneManager {
   public syncWorld(world: IslandWorldState) {
     this.worldSnapshot = world;
 
-    if (this.currentSize !== world.size) {
-      this.rebuildIslandTerrain(world.size);
+    const terrainKey = `${world.size}:${world.seed}`;
+    if (this.currentTerrainKey !== terrainKey) {
+      this.rebuildIslandTerrain(world);
     }
 
     // 1. Diff tile props & structures
@@ -1063,7 +1104,7 @@ export class IslandSceneManager {
       }
     }
     this.gridToWorld(tx, ty, this.worldSnapshot.size, _vec3A);
-    this.selectRing.position.set(_vec3A.x, 0.052, _vec3A.z);
+    this.selectRing.position.set(_vec3A.x, _vec3A.y + 0.048, _vec3A.z);
     this.selectRing.visible = true;
   }
 
@@ -1076,22 +1117,22 @@ export class IslandSceneManager {
   }
 
   private applyCameraPreset(preset: CameraPreset, animate: boolean) {
-    const scale = this.currentSize === 7 ? 1.28 : 1.0;
+    const scale = this.currentSize >= 24 ? 1.55 : this.currentSize >= 16 ? 1.2 : 1.0;
 
     if (preset === 'overview') {
-      this.desiredCamPos.set(11.4 * scale, 9.6 * scale, 12.2 * scale);
-      this.desiredTarget.set(0, 0.35, 0);
+      this.desiredCamPos.set(17.5 * scale, 14.5 * scale, 18.8 * scale);
+      this.desiredTarget.set(0, 0.5, 0);
     } else if (preset === 'isometric') {
-      this.desiredCamPos.set(13.2 * scale, 13.8 * scale, 13.2 * scale);
-      this.desiredTarget.set(0, 0.1, 0);
+      this.desiredCamPos.set(20.5 * scale, 21.0 * scale, 20.5 * scale);
+      this.desiredTarget.set(0, 0.35, 0);
     } else if (preset === 'close') {
-      this.desiredCamPos.set(4.8 * scale, 3.2, 6.4 * scale);
-      this.desiredTarget.set(0, 0.75, 0);
+      this.desiredCamPos.set(7.2, 4.6, 8.8);
+      this.desiredTarget.set(0, 0.85, 0);
     } else if (preset === 'follow') {
       const anim = this.residentAnims.get(this.followTarget);
       if (anim) {
-        this.desiredTarget.set(anim.currentPos.x, 0.9, anim.currentPos.z);
-        this.desiredCamPos.set(anim.currentPos.x + 4.4, 3.6, anim.currentPos.z + 5.1);
+        this.desiredTarget.set(anim.currentPos.x, anim.currentPos.y + 0.9, anim.currentPos.z);
+        this.desiredCamPos.set(anim.currentPos.x + 5.2, anim.currentPos.y + 4.4, anim.currentPos.z + 6.0);
       }
     }
 
@@ -1112,7 +1153,28 @@ export class IslandSceneManager {
     dom.addEventListener('pointerleave', this.onPointerLeave);
     dom.addEventListener('webglcontextlost', this.onContextLost);
     dom.addEventListener('webglcontextrestored', this.onContextRestored);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
   }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      return;
+    }
+    const key = e.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+      this.pressedKeys.add(key);
+      this.cameraTransitionActive = false;
+      if (this.cameraPreset === 'follow') {
+        this.cameraPreset = 'overview';
+      }
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.pressedKeys.delete(e.key.toLowerCase());
+  };
 
   private updatePointer(e: PointerEvent) {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1120,21 +1182,34 @@ export class IslandSceneManager {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  private raycastTile(): { x: number; y: number } | null {
+    if (!this.tileHitInst || this.currentSize <= 0) return null;
+    const hits = this.raycaster.intersectObject(this.tileHitInst, false);
+    if (hits.length > 0 && typeof hits[0].instanceId === 'number') {
+      const id = hits[0].instanceId;
+      return {
+        x: id % this.currentSize,
+        y: Math.floor(id / this.currentSize),
+      };
+    }
+    return null;
+  }
+
   private onPointerMove = (e: PointerEvent) => {
     const now = performance.now();
-    if (now - this.lastHoverRaycast < 45) return; // throttled hover raycast
+    if (now - this.lastHoverRaycast < 45) return;
     this.lastHoverRaycast = now;
 
     this.updatePointer(e);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.tileHitMeshes, false);
+    const hitTile = this.raycastTile();
 
-    if (hits.length > 0) {
-      const { x, y } = hits[0].object.userData as { x: number; y: number };
+    if (hitTile) {
+      const { x, y } = hitTile;
       if (!this.hoveredTile || this.hoveredTile.x !== x || this.hoveredTile.y !== y) {
         this.hoveredTile = { x, y };
         this.gridToWorld(x, y, this.currentSize, _vec3A);
-        this.hoverRing.position.set(_vec3A.x, 0.045, _vec3A.z);
+        this.hoverRing.position.set(_vec3A.x, _vec3A.y + 0.042, _vec3A.z);
         this.hoverRing.visible = true;
         this.renderer.domElement.style.cursor = 'pointer';
         this.callbacks.onTileHover({ x, y });
@@ -1172,16 +1247,15 @@ export class IslandSceneManager {
       const name = resHits[0].object.userData.name as ResidentName;
       const actor = this.worldSnapshot.actors.find((a) => a.name === name);
       if (actor) {
-        this.callbacks.onResidentClick(name, actor.x, actor.y);
+        this.callbacks.onResidentClick(name, Math.round(actor.x), Math.round(actor.y));
         return;
       }
     }
 
-    // Otherwise check island tile
-    const tileHits = this.raycaster.intersectObjects(this.tileHitMeshes, false);
-    if (tileHits.length > 0) {
-      const { x, y } = tileHits[0].object.userData as { x: number; y: number };
-      this.callbacks.onTileClick(x, y);
+    // Otherwise check open-world tile via O(1) InstancedMesh instanceId
+    const hitTile = this.raycastTile();
+    if (hitTile) {
+      this.callbacks.onTileClick(hitTile.x, hitTile.y);
     }
   };
 
@@ -1475,13 +1549,41 @@ export class IslandSceneManager {
       b.rightWing.rotation.z = -flap;
     }
 
-    // 6. Camera follow or preset damping
+    // 6. Smooth WASD / Arrow-key open-world camera pan + follow / preset damping
+    if (this.pressedKeys.size > 0) {
+      const panSpeed = 14 * dt;
+      this.camera.getWorldDirection(_vec3A);
+      _vec3A.y = 0;
+      if (_vec3A.lengthSq() > 0.0001) _vec3A.normalize();
+      _vec3B.set(-_vec3A.z, 0, _vec3A.x); // Right vector on XZ plane
+
+      _vec3D.set(0, 0, 0);
+      if (this.pressedKeys.has('w') || this.pressedKeys.has('arrowup')) _vec3D.add(_vec3A);
+      if (this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown')) _vec3D.sub(_vec3A);
+      if (this.pressedKeys.has('d') || this.pressedKeys.has('arrowright')) _vec3D.add(_vec3B);
+      if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) _vec3D.sub(_vec3B);
+
+      if (_vec3D.lengthSq() > 0.0001) {
+        _vec3D.normalize().multiplyScalar(panSpeed);
+        const bound = Math.max(14, this.currentSize * TILE_SIZE * 0.6);
+        const nextTargetX = THREE.MathUtils.clamp(this.controls.target.x + _vec3D.x, -bound, bound);
+        const nextTargetZ = THREE.MathUtils.clamp(this.controls.target.z + _vec3D.z, -bound, bound);
+        const appliedX = nextTargetX - this.controls.target.x;
+        const appliedZ = nextTargetZ - this.controls.target.z;
+        this.controls.target.x += appliedX;
+        this.controls.target.z += appliedZ;
+        this.camera.position.x += appliedX;
+        this.camera.position.z += appliedZ;
+      }
+    }
+
     if (this.cameraPreset === 'follow') {
       const targetAnim = this.residentAnims.get(this.followTarget);
       if (targetAnim) {
-        _vec3B.set(targetAnim.currentPos.x, 0.9, targetAnim.currentPos.z);
+        const groundY = this.groundHeightAt(targetAnim.currentPos.x, targetAnim.currentPos.z, this.currentSize);
+        _vec3B.set(targetAnim.currentPos.x, groundY + 0.9, targetAnim.currentPos.z);
         this.controls.target.lerp(_vec3B, 1 - Math.exp(-5.5 * dt));
-        _vec3C.set(targetAnim.currentPos.x + 4.5, 3.9, targetAnim.currentPos.z + 5.2);
+        _vec3C.set(targetAnim.currentPos.x + 5.2, groundY + 4.4, targetAnim.currentPos.z + 6.0);
         this.camera.position.lerp(_vec3C, 1 - Math.exp(-3.8 * dt));
       }
     } else if (this.cameraTransitionActive) {
@@ -1585,6 +1687,8 @@ export class IslandSceneManager {
     dom.removeEventListener('pointerleave', this.onPointerLeave);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
     dom.removeEventListener('webglcontextrestored', this.onContextRestored);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
 
     for (const rec of this.tileVisuals.values()) {
       this.removeTileVisual(rec);

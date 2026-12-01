@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MessageCircle, PartyPopper, RefreshCw } from 'lucide-react';
 import type {
+  AiBuildPace,
   AutonomyLevel,
   BuildTool,
   CameraPreset,
@@ -25,7 +26,7 @@ import { SandboxCanvas } from './components/SandboxCanvas';
 import { ControlDock } from './components/ControlDock';
 import { sandboxAudio } from './utils/audio';
 
-const STORAGE_KEY = 'little-island-3d-sandbox-v2';
+const STORAGE_KEY = 'little-island-3d-sandbox-v3';
 
 function loadSavedWorld(): IslandWorldState {
   try {
@@ -37,7 +38,9 @@ function loadSavedWorld(): IslandWorldState {
         typeof parsed.seed === 'number' &&
         Array.isArray(parsed.board) &&
         Array.isArray(parsed.actors) &&
-        (parsed.size === 5 || parsed.size === 7) &&
+        (parsed.size === 12 || parsed.size === 16 || parsed.size === 24) &&
+        parsed.board[0]?.[0]?.biome &&
+        typeof parsed.board[0][0].elevation === 'number' &&
         parsed.actors.every(
           (a) =>
             typeof a.x === 'number' &&
@@ -60,7 +63,7 @@ function loadSavedWorld(): IslandWorldState {
   } catch {
     // ignore storage errors
   }
-  return createInitialWorld(42, 5);
+  return createInitialWorld(42, 16);
 }
 
 export default function App() {
@@ -68,7 +71,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [speed, setSpeed] = useState<number>(1);
   const [autonomy, setAutonomy] = useState<AutonomyLevel>('free');
-  const [creativeAi, setCreativeAi] = useState<boolean>(true);
+  const [aiBuildPace, setAiBuildPace] = useState<AiBuildPace>('relaxed');
   const [activeTool, setActiveTool] = useState<BuildTool>('inspect');
   const [customSignText, setCustomSignText] = useState<string>('평온한 작은 섬');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
@@ -97,7 +100,7 @@ export default function App() {
       setWorld((prev) => {
         const { next, changed, sound } = tickFreeAutonomousWorld(prev, {
           autonomy,
-          creativeAi,
+          aiBuildPace,
           speed,
         });
         if (changed && sound !== 'none') {
@@ -107,7 +110,7 @@ export default function App() {
       });
     }, 280);
     return () => window.clearInterval(id);
-  }, [isPlaying, autonomy, creativeAi, speed]);
+  }, [isPlaying, autonomy, aiBuildPace, speed]);
 
   // Keyboard shortcuts (H: toggle HUD, Space: play/pause, Escape: inspect mode)
   useEffect(() => {
@@ -135,7 +138,7 @@ export default function App() {
       if (prev.activeConversation) {
         const { next, sound } = tickFreeAutonomousWorld(prev, {
           autonomy,
-          creativeAi,
+          aiBuildPace,
           speed,
           now: prev.activeConversation.nextTurnAt + 10,
         });
@@ -145,13 +148,13 @@ export default function App() {
       const nextResident = RESIDENT_NAMES[prev.step % RESIDENT_NAMES.length];
       const { next, sound } = stepResidentAutonomy(prev, nextResident, {
         autonomy,
-        creativeAi,
+        aiBuildPace,
         speed,
       });
       sandboxAudio.play(sound);
       return next;
     });
-  }, [autonomy, creativeAi, speed]);
+  }, [autonomy, aiBuildPace, speed]);
 
   const handleStartConversation = useCallback(
     (topic?: string) => {
@@ -282,7 +285,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area: 100% Unobstructed Three.js 3D Island Sandbox */}
+      {/* Main Content Area: 100% Unobstructed Three.js 3D Open-World Sandbox */}
       <main className="w-full h-full">
         <SandboxCanvas
           world={world}
@@ -301,7 +304,7 @@ export default function App() {
           isPlaying={isPlaying}
           speed={speed}
           autonomy={autonomy}
-          creativeAi={creativeAi}
+          aiBuildPace={aiBuildPace}
           activeTool={activeTool}
           customSignText={customSignText}
           timeOfDay={timeOfDay}
@@ -316,7 +319,7 @@ export default function App() {
           onStepOnce={handleStepOnce}
           onChangeSpeed={setSpeed}
           onChangeAutonomy={setAutonomy}
-          onToggleCreativeAi={() => setCreativeAi((c) => !c)}
+          onChangeAiBuildPace={setAiBuildPace}
           onTriggerFestival={handleTriggerFestival}
           onStartConversation={handleStartConversation}
           onNewIsland={handleNewIsland}

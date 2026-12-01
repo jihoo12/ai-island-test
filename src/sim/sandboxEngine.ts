@@ -1,6 +1,7 @@
 import type {
   ActiveConversation,
   ActorData,
+  AiBuildPace,
   AutonomyLevel,
   BuildTool,
   ChatMessage,
@@ -13,10 +14,21 @@ import type {
   ResidentName,
   SignRecord,
   StructureKind,
+  TileBiome,
   TileData,
 } from '../types/sandbox';
 
 export const RESIDENT_NAMES: readonly ResidentName[] = ['Nori', 'Mugi', 'Sora'];
+
+export const WORLD_SIZES = [12, 16, 24] as const;
+
+export const BIOME_LABELS: Record<TileBiome, string> = {
+  sand: '모래 해변',
+  meadow: '초원',
+  forest: '소나무 숲',
+  hill: '언덕',
+  water: '작은 연못',
+};
 
 export const RESIDENT_META: Record<
   ResidentName,
@@ -30,13 +42,13 @@ export const RESIDENT_META: Record<
   Nori: {
     color: '#2d7a62',
     label: 'Nori',
-    trait: '돌길·모닥불·돌탑을 꾸미고 바다 산책을 즐기는 탐험가',
+    trait: '돌길·모닥불·돌탑을 꾸미고 언덕과 바다 산책을 즐기는 탐험가',
     preferredStructures: ['path', 'campfire', 'cairn', 'lantern'],
   },
   Mugi: {
     color: '#9c4f78',
     label: 'Mugi',
-    trait: '벤치·꽃밭·표지판에 섬의 이야기를 기록하는 예술가',
+    trait: '벤치·꽃밭·표지판에 오픈월드의 이야기를 기록하는 예술가',
     preferredStructures: ['sign', 'bench', 'flowerbed', 'tree'],
   },
   Sora: {
@@ -80,10 +92,10 @@ export const MATERIAL_LABELS: Record<Exclude<MaterialKind, ''>, string> = {
 
 export const ACTIVITY_LABELS: Record<ResidentActivity, string> = {
   idle: '여유롭게 둘러보는 중',
-  walk: '산책 중',
+  walk: '오픈월드 산책 중',
   sprint: '신나게 달려가는 중',
   gather: '재료 채집 중',
-  build: '열심히 짓는 중',
+  build: '천천히 짓는 중',
   sit: '벤치에서 휴식 중',
   warm: '모닥불 쬐는 중',
   dance: '신나게 춤추는 중',
@@ -97,7 +109,7 @@ const MOODS: ResidentMood[] = ['평온', '호기심', '신남', '창작욕', '�
 
 const SPONTANEOUS_SIGNS: Record<ResidentName, string[]> = {
   Nori: [
-    '조약돌 따라 바닷가로',
+    '언덕 너머 바다가 보이는 길',
     '해 질 녘 모닥불 모임터',
     '소원을 비는 돌탑 언덕',
     '파도 소리가 제일 좋은 자리',
@@ -107,37 +119,37 @@ const SPONTANEOUS_SIGNS: Record<ResidentName, string[]> = {
     '꽃향기 머무는 작은 산책길',
     '벤치에 앉아 구름 세는 곳',
     '오늘도 각자의 속도로',
-    '노리·소라와 함께 만든 섬',
-    '바람이 들려주는 이야기',
+    '노리·소라와 함께 만든 마을',
+    '연못 위로 불어오는 바람',
   ],
   Sora: [
     '모두의 시원한 우물 터',
     '따뜻한 등불 아래 모여요',
     '함께 춤추고 웃는 광장',
     '언제든 쉬어가는 쉼터',
-    '오늘 바다 색이 참 예뻐요',
+    '넓은 초원 산책로 입구',
   ],
 };
 
 const FREE_MONOLOGUES: Record<ResidentName, string[]> = {
   Nori: [
-    '부두 끝에서 수평선을 바라보면 마음이 탁 트여요.',
-    '저쪽 해변에 예쁜 조약돌이 떠밀려 왔을지도 몰라요!',
-    '돌길 옆에 돌탑을 하나 쌓아두면 멋지겠는데요?',
+    '언덕 위에 올라오니까 섬 전체가 한눈에 들어와요!',
+    '저쪽 해변에 예쁜 조약돌이 떠밀려 왔을지도 몰라요.',
+    '길 따라 천천히 걷기만 해도 기분이 참 좋네요.',
     '모닥불 타닥거리는 소리가 참 포근하네요.',
-    '오늘은 조금 멀리까지 뛰어다녀 볼까요!',
+    '소나무 숲 쪽으로 조금 더 멀리 탐험해 볼까요!',
   ],
   Mugi: [
-    '꽃밭 색감이 잔디랑 너무 잘 어울려요.',
+    '초원이 넓어서 여유롭게 산책할 곳이 정말 많아요.',
     '잠깐 벤치에 앉아서 바닷바람을 느껴야겠어요.',
-    '섬이 조금씩 우리만의 정원이 되어가고 있어요.',
+    '연못 물결이 반짝이는 모습이 꼭 그림 같아요.',
     '새로운 표지판 문구가 떠올랐어요!',
     '갈매기들이 아까부터 우리 섬 위를 빙글빙글 돌고 있네요.',
   ],
   Sora: [
     '다 같이 모닥불 앞에서 춤이라도 출까요? 신나요!',
     '우물에서 시원한 물 한 모금 마시고 싶네요.',
-    '아까 만든 쉼터가 생각보다 훨씬 아늑해요!',
+    '넓은 들판이 탁 트여서 숨통이 트이는 기분이에요!',
     '부두에서 낚싯대 드리우고 있으면 시간 가는 줄 모르죠.',
     '누가 새로운 걸 지으면 바로 구경 가야지!',
   ],
@@ -147,17 +159,17 @@ const PLAYER_REACTIONS: Record<ResidentName, string[]> = {
   Nori: [
     '오! 방금 {item}이 생겼네요! 위치가 딱 좋아요!',
     '와, {item} 직접 놓아주신 건가요? 구경 가야지!',
-    '멋진 {item}이에요! 저도 주변을 맞춰서 꾸며볼게요.',
+    '멋진 {item}이에요! 주변 풍경이랑 정말 잘 어울려요.',
   ],
   Mugi: [
-    '어머, {item}이 생기니까 섬 분위기가 확 살아나요!',
-    '{item} 너무 예쁘네요. 옆에 표지판이라도 남길까요?',
+    '어머, {item}이 생기니까 이 구역 분위기가 확 살아나요!',
+    '{item} 너무 예쁘네요. 잠깐 멈춰서 구경할래요.',
     '금방 {item}이 나타났어요! 한참 바라보고 싶네요.',
   ],
   Sora: [
     '우와! {item} 생겼다! 너무 신나요!',
     '{item} 최고예요! 다 같이 여기로 모여봐요!',
-    '센스 넘치는 {item}이네요! 저도 힘내서 더 지어볼게요!',
+    '센스 넘치는 {item}이네요! 섬이 점점 멋져져요!',
   ],
 };
 
@@ -172,20 +184,20 @@ const GENERAL_CONVERSATIONS: ConversationTemplate[] = [
     topic: '새 꽃밭 꾸미기',
     followUpBuild: 'flowerbed',
     turns: (a, b, c) => [
-      { speaker: a, listener: b, text: `${b}, 우리 섬 빈 잔디에 꽃밭 하나 더 꾸며볼까?`, emote: 'wave' },
-      { speaker: b, listener: a, text: '완전 좋아! 노란 꽃이랑 분홍 꽃이 같이 피면 환해지겠어.', emote: 'chat' },
-      { speaker: c, listener: '모두', text: '나도 찬성! 바람 불 때마다 꽃향기 날 것 같아.', emote: 'dance' },
-      { speaker: a, listener: '모두', text: '좋아, 그럼 내가 바로 좋은 자리 찾아서 심어볼게!', emote: 'wave' },
+      { speaker: a, listener: b, text: `${b}, 저쪽 양지바른 초원에 꽃밭 하나만 소박하게 꾸며볼까?`, emote: 'wave' },
+      { speaker: b, listener: a, text: '좋아! 너무 빽빽하지 않게 여유 두고 심으면 예쁘겠어.', emote: 'chat' },
+      { speaker: c, listener: '모두', text: '바람 불 때마다 들판에 꽃향기가 퍼질 것 같아.', emote: 'dance' },
+      { speaker: a, listener: '모두', text: '응, 탁 트인 자리를 잘 골라서 하나만 만들어 볼게!', emote: 'wave' },
     ],
   },
   {
     topic: '밤바다와 등불',
     followUpBuild: 'lantern',
     turns: (a, b) => [
-      { speaker: a, listener: b, text: `${b}, 해 지고 나면 산책길이 조금 어둡지 않아?`, emote: 'chat' },
-      { speaker: b, listener: a, text: '맞아, 따뜻한 랜턴이 하나 더 있으면 분위기가 끝내줄 텐데!', emote: 'chat' },
+      { speaker: a, listener: b, text: `${b}, 해 지고 나면 외곽 산책길이 조금 어둡지 않아?`, emote: 'chat' },
+      { speaker: b, listener: a, text: '맞아, 길목에 따뜻한 랜턴을 하나만 세워두면 딱 좋겠다!', emote: 'chat' },
       { speaker: a, listener: b, text: '노을 질 때 불 켜지는 거 보면 진짜 아늑하더라.', emote: 'admire' },
-      { speaker: b, listener: a, text: '좋았어, 지금 바로 랜턴 놓을 자리를 골라볼게!', emote: 'wave' },
+      { speaker: b, listener: a, text: '좋았어, 이따가 전망 좋은 길목에 랜턴 하나 놓아둘게.', emote: 'wave' },
     ],
   },
   {
@@ -198,23 +210,21 @@ const GENERAL_CONVERSATIONS: ConversationTemplate[] = [
     ],
   },
   {
-    topic: '소원의 돌탑',
+    topic: '언덕 위 전망',
     followUpBuild: 'cairn',
     turns: (a, b) => [
-      { speaker: a, listener: b, text: '해변에서 납작하고 반질반질한 돌을 꽤 많이 주웠어.', emote: 'chat' },
-      { speaker: b, listener: a, text: '오! 그걸로 작은 소원 돌탑 쌓아보면 멋지겠다!', emote: 'wave' },
-      { speaker: a, listener: b, text: '그치? 하나씩 올리면서 소원 하나씩 빌어보자.', emote: 'admire' },
-      { speaker: b, listener: a, text: '나는 우리 섬이 늘 평온하길 빌래! 바로 쌓으러 가자.', emote: 'dance' },
+      { speaker: a, listener: b, text: '아까 높은 언덕에 올라가 봤는데 바람이 정말 시원하더라!', emote: 'admire' },
+      { speaker: b, listener: a, text: '오, 거기서 연못이랑 바다까지 다 보이지 않아?', emote: 'chat' },
+      { speaker: a, listener: b, text: '응! 거기에 소원 돌탑 하나만 쌓아두면 명소가 될 것 같아.', emote: 'wave' },
+      { speaker: b, listener: a, text: '멋진 생각이야! 나중에 산책 겸 같이 올라가 보자.', emote: 'dance' },
     ],
   },
   {
-    topic: '시원한 우물터',
-    followUpBuild: 'well',
+    topic: '소나무 숲 산책',
     turns: (a, b, c) => [
-      { speaker: a, listener: '모두', text: '한참 뛰어다녔더니 시원한 물이 간절하네~', emote: 'wave' },
-      { speaker: b, listener: a, text: '그러게, 섬 한쪽에 돌 우물이 하나 있으면 딱 좋겠다!', emote: 'chat' },
-      { speaker: c, listener: b, text: '지붕 달린 아담한 우물! 지나가다 쉬어가기도 좋고.', emote: 'chat' },
-      { speaker: b, listener: '모두', text: '다들 원하니까 내가 시원한 우물 하나 만들어 볼게!', emote: 'wave' },
+      { speaker: a, listener: '모두', text: '소나무 숲 그늘 아래 걸으니까 솔향기가 은은하게 나더라.', emote: 'admire' },
+      { speaker: b, listener: a, text: '맞아, 숲은 최대한 그대로 남겨두고 자연스럽게 지내는 게 좋아.', emote: 'chat' },
+      { speaker: c, listener: '모두', text: '동의해! 여백이 있어야 섬이 훨씬 평화롭고 넓어 보이잖아.', emote: 'wave' },
     ],
   },
   {
@@ -223,25 +233,25 @@ const GENERAL_CONVERSATIONS: ConversationTemplate[] = [
     turns: (a, b) => [
       { speaker: a, listener: b, text: `${b}, 오늘은 좀 천천히 바람 쐬면서 쉬고 싶지 않아?`, emote: 'chat' },
       { speaker: b, listener: a, text: '응, 갈매기 날아가는 거 보면서 벤치에 앉아 있으면 최고지.', emote: 'admire' },
-      { speaker: a, listener: b, text: '바다가 잘 보이는 쪽에 벤치 하나 더 놓아둘까?', emote: 'chat' },
+      { speaker: a, listener: b, text: '바다나 연못이 잘 보이는 곳에 벤치 하나 놓아둘까?', emote: 'chat' },
       { speaker: b, listener: a, text: '완벽해! 나도 옆자리 꼭 예약할게.', emote: 'wave' },
     ],
   },
   {
     topic: '모닥불 저녁 모임',
     turns: (a, b, c) => [
-      { speaker: a, listener: '모두', text: '이따가 해 넘어가면 모닥불 앞에 둘러앉을까?', emote: 'wave' },
-      { speaker: b, listener: a, text: '좋지! 타닥타닥 불꽃 보면서 오늘 있던 일 얘기하자.', emote: 'chat' },
+      { speaker: a, listener: '모두', text: '이따가 해 넘어가면 중앙 모닥불 앞에 둘러앉을까?', emote: 'wave' },
+      { speaker: b, listener: a, text: '좋지! 타닥타닥 불꽃 보면서 오늘 탐험한 얘기 나누자.', emote: 'chat' },
       { speaker: c, listener: '모두', text: '나는 신나는 노래도 흥얼거릴래! 벌써 기대된다.', emote: 'dance' },
     ],
   },
   {
-    topic: '섬 산책 코스',
+    topic: '오픈월드 산책길',
     followUpBuild: 'path',
     turns: (a, b) => [
-      { speaker: a, listener: b, text: '해변이랑 섬 가운데를 잇는 돌길을 조금 더 넓히면 어때?', emote: 'chat' },
-      { speaker: b, listener: a, text: '좋은 생각이야! 걸을 때 발걸음 소리도 경쾌하고 예쁘잖아.', emote: 'chat' },
-      { speaker: a, listener: b, text: '그럼 내가 빈 잔디에 조약돌 길을 이어볼게!', emote: 'wave' },
+      { speaker: a, listener: b, text: '캠프장에서 해변 쪽으로 이어지는 작은 돌길을 조금씩 만들어 볼까?', emote: 'chat' },
+      { speaker: b, listener: a, text: '좋은 생각이야! 천천히 한 칸씩 이어 나가면 진짜 마을 길 같겠어.', emote: 'chat' },
+      { speaker: a, listener: b, text: '응, 서두르지 말고 산책하면서 하나씩 놓아보자.', emote: 'wave' },
     ],
   },
 ];
@@ -266,6 +276,37 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
+/** Smooth 2D value noise for organic Minecraft-like open-world elevation & biome clusters */
+function valueNoise2D(x: number, y: number, seed: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+
+  const hash = (ix: number, iy: number) => {
+    let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+
+  const a = hash(xi, yi);
+  const b = hash(xi + 1, yi);
+  const c = hash(xi, yi + 1);
+  const d = hash(xi + 1, yi + 1);
+
+  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+function fbm2D(x: number, y: number, seed: number): number {
+  const n1 = valueNoise2D(x * 0.24, y * 0.24, seed);
+  const n2 = valueNoise2D(x * 0.52 + 13.7, y * 0.52 - 9.3, seed + 7919);
+  return n1 * 0.72 + n2 * 0.28;
+}
+
 function pick<T>(arr: readonly T[], rng: () => number): T {
   return arr[Math.floor(rng() * arr.length)];
 }
@@ -281,9 +322,9 @@ function isOnGrid(x: number, y: number, size: number): boolean {
 }
 
 function nextIntervalMs(autonomy: AutonomyLevel, rng: () => number): number {
-  if (autonomy === 'lively') return 850 + rng() * 1050;
-  if (autonomy === 'calm') return 2600 + rng() * 2300;
-  return 1400 + rng() * 1650;
+  if (autonomy === 'lively') return 1100 + rng() * 1200;
+  if (autonomy === 'calm') return 3000 + rng() * 2600;
+  return 1750 + rng() * 1950;
 }
 
 function nextChatMessageId(history: ChatMessage[]): number {
@@ -311,25 +352,97 @@ function findTiles(
   return res;
 }
 
-export function createInitialWorld(seed: number, size: number = 5): IslandWorldState {
-  const safeSize = size === 7 ? 7 : 5;
+/** Count how many 8-way neighboring tiles already contain a structure (for organic spacing!) */
+function countNeighborStructures(board: TileData[][], x: number, y: number): number {
+  let count = 0;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const t = board[y + dy]?.[x + dx];
+      if (t && t.structure) count++;
+    }
+  }
+  return count;
+}
+
+/** Check if an open-world tile is walkable & buildable (not inland pond water) */
+function isBuildableTile(tile: TileData | undefined): boolean {
+  return Boolean(tile && tile.biome !== 'water' && !tile.structure && !tile.item);
+}
+
+/**
+ * Create a spacious Minecraft-inspired terraced open-world island (12×12, 16×16, or 24×24)
+ * featuring sandy shorelines, rolling meadow plains, pine forest groves, terraced rocky hills,
+ * a tranquil inland pond, and a cozy starter camp at the heart of the island.
+ */
+export function createInitialWorld(seed: number, size: number = 16): IslandWorldState {
+  const safeSize = size === 12 || size === 16 || size === 24 ? size : 16;
   const rng = createRng(seed);
   const now = Date.now();
+  const mid = Math.floor(safeSize / 2);
+  const half = (safeSize - 1) / 2;
 
-  const board: TileData[][] = Array.from({ length: safeSize }, () =>
-    Array.from({ length: safeSize }, () => ({
-      item: '',
-      structure: '',
-      text: '',
-      variant: rng(),
-    })),
+  // Pick a scenic off-center location for a small tranquil inland pond
+  const pondAngle = rng() * Math.PI * 2;
+  const pondDist = safeSize * 0.27;
+  const pondCx = half + Math.cos(pondAngle) * pondDist;
+  const pondCy = half + Math.sin(pondAngle) * pondDist;
+
+  const board: TileData[][] = Array.from({ length: safeSize }, (_, y) =>
+    Array.from({ length: safeSize }, (_, x) => {
+      const distCenter = Math.hypot(x - half, y - half);
+      const edgeDist = Math.min(x, y, safeSize - 1 - x, safeSize - 1 - y);
+      const elevNoise = fbm2D(x + 3.1, y + 7.4, seed);
+      const forestNoise = fbm2D(x + 41.2, y - 19.8, seed + 313);
+      const pondDistTile = Math.hypot(x - pondCx, y - pondCy);
+
+      let elevation = 1;
+      let biome: TileBiome = 'meadow';
+
+      // Flat, welcoming starter meadow plaza around center
+      if (distCenter < 2.9) {
+        elevation = 1;
+        biome = 'meadow';
+      } else if (edgeDist === 0 || (edgeDist === 1 && elevNoise < 0.48)) {
+        // Golden sandy shoreline rim
+        elevation = 0;
+        biome = 'sand';
+      } else if (pondDistTile < (safeSize >= 24 ? 2.1 : 1.55) && edgeDist >= 2) {
+        // Shimmering inland pond
+        elevation = 0;
+        biome = 'water';
+      } else if (elevNoise > 0.65 && edgeDist >= 2) {
+        // Terraced highland hills
+        elevation = 2;
+        biome = 'hill';
+      } else if (forestNoise > 0.56) {
+        elevation = 1;
+        biome = 'forest';
+      } else if (elevNoise < 0.31 && edgeDist <= 2) {
+        elevation = 0;
+        biome = 'sand';
+      } else {
+        elevation = 1;
+        biome = 'meadow';
+      }
+
+      return {
+        item: '',
+        structure: '',
+        text: '',
+        variant: rng(),
+        elevation,
+        biome,
+      };
+    }),
   );
 
-  const mid = Math.floor(safeSize / 2);
-  const startPositions: Record<ResidentName, [number, number]> =
-    safeSize === 5
-      ? { Nori: [1, 1], Mugi: [3, 1], Sora: [2, 3] }
-      : { Nori: [1, 2], Mugi: [5, 2], Sora: [mid, 5] };
+  // Place Nori, Mugi, and Sora around the central meadow base camp
+  const startPositions: Record<ResidentName, [number, number]> = {
+    Nori: [mid - 1, mid - 1],
+    Mugi: [mid + 2, mid - 1],
+    Sora: [mid, mid + 2],
+  };
 
   const actors: ActorData[] = RESIDENT_NAMES.map((name, idx) => {
     const [x, y] = startPositions[name];
@@ -340,49 +453,81 @@ export function createInitialWorld(seed: number, size: number = 5): IslandWorldS
       prevX: x,
       prevY: y,
       facing: rng() * Math.PI * 2,
-      bag: { wood: 3, stone: 3 },
+      bag: { wood: 2, stone: 2 },
       mood: MOODS[idx % MOODS.length],
       activity: 'idle',
       activityUntil: now,
-      nextDecisionAt: now + 600 + idx * 600,
+      nextDecisionAt: now + 700 + idx * 650,
+      lastBuiltAt: now - 4000,
     };
   });
 
   const occupied = new Set(actors.map((a) => `${Math.round(a.x)},${Math.round(a.y)}`));
-  const cells: Array<[number, number]> = [];
-  for (let y = 0; y < safeSize; y++) {
-    for (let x = 0; x < safeSize; x++) {
-      if (!occupied.has(`${x},${y}`)) {
-        cells.push([x, y]);
+
+  // Cozy central base camp: campfire, bench, lantern, welcome sign, and 2 pebble paths
+  const placeStarter = (tx: number, ty: number, structure: Exclude<StructureKind, ''>, text = '') => {
+    if (tx < 0 || ty < 0 || tx >= safeSize || ty >= safeSize) return;
+    if (occupied.has(`${tx},${ty}`)) return;
+    const tile = board[ty][tx];
+    tile.biome = 'meadow';
+    tile.elevation = 1;
+    tile.structure = structure;
+    tile.text = text;
+    tile.builtAt = now;
+  };
+
+  placeStarter(mid, mid, 'campfire');
+  placeStarter(mid - 1, mid, 'bench');
+  placeStarter(mid + 1, mid, 'lantern');
+  placeStarter(mid, mid - 2, 'sign', '넓은 작은 섬에 오신 걸 환영해요');
+  placeStarter(mid, mid + 1, 'path');
+  placeStarter(mid + 1, mid + 1, 'path');
+
+  // Scatter natural pine trees in forest biomes (keeping generous open clearings!)
+  const maxNaturalTrees = Math.round(safeSize * safeSize * 0.065);
+  let treeCount = 0;
+  for (let y = 1; y < safeSize - 1 && treeCount < maxNaturalTrees; y++) {
+    for (let x = 1; x < safeSize - 1 && treeCount < maxNaturalTrees; x++) {
+      const tile = board[y][x];
+      if (tile.biome !== 'forest' || tile.structure || occupied.has(`${x},${y}`)) continue;
+      if (Math.hypot(x - mid, y - mid) < 3.5) continue;
+      if (countNeighborStructures(board, x, y) === 0 && rng() < 0.28) {
+        tile.structure = 'tree';
+        tile.builtAt = now;
+        treeCount++;
       }
     }
   }
 
-  for (let i = cells.length - 1; i > 0; i--) {
+  // Scatter a few wild flowerbeds in meadows & natural cairns on hills
+  for (let y = 1; y < safeSize - 1; y++) {
+    for (let x = 1; x < safeSize - 1; x++) {
+      const tile = board[y][x];
+      if (tile.structure || occupied.has(`${x},${y}`)) continue;
+      if (Math.hypot(x - mid, y - mid) < 3.6) continue;
+      if (tile.biome === 'meadow' && countNeighborStructures(board, x, y) === 0 && rng() < 0.025) {
+        tile.structure = 'flowerbed';
+        tile.builtAt = now;
+      } else if (tile.biome === 'hill' && countNeighborStructures(board, x, y) === 0 && rng() < 0.045) {
+        tile.structure = 'cairn';
+        tile.builtAt = now;
+      }
+    }
+  }
+
+  // Scatter natural wood & stone forage piles across the open world
+  const walkableCells = findTiles(
+    board,
+    (t, x, y) => t.biome !== 'water' && !t.structure && !occupied.has(`${x},${y}`),
+  );
+  for (let i = walkableCells.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
-    [cells[i], cells[j]] = [cells[j], cells[i]];
+    [walkableCells[i], walkableCells[j]] = [walkableCells[j], walkableCells[i]];
   }
-
-  // Starter centerpiece campfire + welcoming bench so residents immediately gather & chat
-  const centerTile = board[mid][mid];
-  if (!occupied.has(`${mid},${mid}`)) {
-    centerTile.structure = 'campfire';
-    centerTile.builtAt = now;
-  }
-
-  const benchX = Math.max(0, mid - 1);
-  if (!occupied.has(`${benchX},${mid}`) && !board[mid][benchX].structure) {
-    board[mid][benchX].structure = 'bench';
-    board[mid][benchX].builtAt = now;
-  }
-
-  const itemCount = safeSize === 5 ? 8 : 14;
-  let placed = 0;
-  for (const [x, y] of cells) {
-    if (placed >= itemCount) break;
-    if (board[y][x].structure) continue;
-    board[y][x].item = placed % 2 === 0 ? 'wood' : 'stone';
-    placed++;
+  const itemTarget = Math.min(walkableCells.length, Math.round(safeSize * 1.15));
+  for (let i = 0; i < itemTarget; i++) {
+    const cell = walkableCells[i];
+    cell.tile.item = cell.tile.biome === 'hill' || i % 2 === 1 ? 'stone' : 'wood';
   }
 
   return {
@@ -391,12 +536,13 @@ export function createInitialWorld(seed: number, size: number = 5): IslandWorldS
     step: 0,
     board,
     actors,
+    lastAiBuildAt: now,
     logs: [
       {
         id: 1,
         step: 0,
         agent: '자유 건축',
-        description: `시드 ${seed} (${safeSize}×${safeSize}) 작은 섬이 열렸어요. Nori, Mugi, Sora가 자유롭게 누비며 서로 대화를 나눕니다.`,
+        description: `시드 ${seed} (${safeSize}×${safeSize}) 오픈월드 섬이 열렸어요. 초원·소나무 숲·언덕·연못·해변을 자유롭게 탐험해 보세요.`,
         kind: 'user',
       },
     ],
@@ -415,6 +561,74 @@ export function getPostedSigns(world: IslandWorldState): SignRecord[] {
     }
   }
   return signs;
+}
+
+/** Check whether an AI resident is allowed to build right now (prevents map clogging!). */
+function canAiBuildNow(
+  world: IslandWorldState,
+  actor: ActorData,
+  aiBuildPace: AiBuildPace,
+  now: number,
+  speed: number,
+): boolean {
+  if (aiBuildPace === 'off') return false;
+
+  const speedDiv = Math.max(1, Math.sqrt(speed));
+  const globalCooldown = aiBuildPace === 'active' ? 6500 / speedDiv : 15000 / speedDiv;
+  const personalCooldown = aiBuildPace === 'active' ? 11000 / speedDiv : 24000 / speedDiv;
+
+  if (world.lastAiBuildAt && now - world.lastAiBuildAt < globalCooldown) return false;
+  if (actor.lastBuiltAt && now - actor.lastBuiltAt < personalCooldown) return false;
+
+  const buildableTotal = findTiles(world.board, (t) => t.biome !== 'water').length;
+  const currentStructures = findTiles(world.board, (t) => Boolean(t.structure)).length;
+  const maxDensity = aiBuildPace === 'active' ? 0.28 : 0.16;
+  if (currentStructures >= Math.floor(buildableTotal * maxDensity)) return false;
+
+  return true;
+}
+
+/** Pick a scenic, well-spaced tile for AI construction so meadows never turn into cluttered walls. */
+function pickOrganicBuildSpot(
+  board: TileData[][],
+  actor: ActorData,
+  chosenStruct: Exclude<StructureKind, ''>,
+  rng: () => number,
+): { x: number; y: number; tile: TileData } | null {
+  const candidates = findTiles(board, (t, x, y) => {
+    if (!isBuildableTile(t)) return false;
+    const neighbors = countNeighborStructures(board, x, y);
+    if (chosenStruct === 'path') {
+      // Paths look best connecting near existing structures without forming huge solid blocks
+      return neighbors >= 1 && neighbors <= 2;
+    }
+    if (chosenStruct === 'cairn') {
+      return neighbors <= 1;
+    }
+    // Leave breathing room around buildings!
+    return neighbors <= 1;
+  });
+
+  if (candidates.length === 0) return null;
+
+  // Prefer tiles within comfortable walking radius of the resident (not across the entire map)
+  const sorted = [...candidates].sort((a, b) => {
+    const da = Math.hypot(a.x - actor.x, a.y - actor.y);
+    const db = Math.hypot(b.x - actor.x, b.y - actor.y);
+    // Slight bonus for biome match (cairn on hills, flowerbed on meadow, bench near water/sand)
+    const bonusA =
+      (chosenStruct === 'cairn' && a.tile.biome === 'hill' ? -3 : 0) +
+      (chosenStruct === 'flowerbed' && a.tile.biome === 'meadow' ? -2 : 0) +
+      (chosenStruct === 'bench' && a.tile.biome === 'sand' ? -2 : 0);
+    const bonusB =
+      (chosenStruct === 'cairn' && b.tile.biome === 'hill' ? -3 : 0) +
+      (chosenStruct === 'flowerbed' && b.tile.biome === 'meadow' ? -2 : 0) +
+      (chosenStruct === 'bench' && b.tile.biome === 'sand' ? -2 : 0);
+    return da + bonusA - (db + bonusB);
+  });
+
+  const pool = sorted.slice(0, Math.min(6, sorted.length));
+  return pick(pool, rng);
 }
 
 /** Build a contextual multi-turn AI-to-AI conversation script (either spontaneous or user-topic driven). */
@@ -439,7 +653,7 @@ function buildConversationScript(
         turns: [
           { speaker: a, listener: b, text: `"${trimmed}" 얘기 하니까 당장 바닷가로 달려가고 싶어지네!`, emote: 'wave' },
           { speaker: b, listener: a, text: '오늘 파도가 잔잔해서 부두 끝에서 물고기 구경하기 딱 좋아.', emote: 'chat' },
-          { speaker: c, listener: '모두', text: '다 같이 모래사장도 한 바퀴 걷고 낚시도 해보자!', emote: 'dance' },
+          { speaker: c, listener: '모두', text: '다 같이 넓은 모래사장도 한 바퀴 걷고 낚시도 해보자!', emote: 'dance' },
           { speaker: a, listener: '모두', text: '좋아, 먼저 도착하는 사람이 제일 멋진 자리 잡기!', emote: 'wave' },
         ],
       };
@@ -453,9 +667,9 @@ function buildConversationScript(
         followUpBuild: chosen,
         turns: [
           { speaker: a, listener: '모두', text: `"${trimmed}" 주제로 다 같이 아이디어 내볼까?`, emote: 'wave' },
-          { speaker: b, listener: a, text: `음, 지금 섬에 ${label}을 하나 더 놓으면 분위기가 확 살 것 같아!`, emote: 'chat' },
-          { speaker: c, listener: b, text: `오, ${label}! 나도 그 생각 막 하고 있었어. 정말 잘 어울리겠다.`, emote: 'dance' },
-          { speaker: a, listener: '모두', text: `결정! 그럼 내가 바로 ${label}을 만들어 볼게!`, emote: 'wave' },
+          { speaker: b, listener: a, text: `음, 한적한 자리에 ${label}을 하나만 놓으면 분위기가 확 살 것 같아!`, emote: 'chat' },
+          { speaker: c, listener: b, text: `오, ${label}! 주변 여백도 살려서 배치하면 정말 예쁘겠다.`, emote: 'dance' },
+          { speaker: a, listener: '모두', text: `좋아, 여유가 될 때 멋진 자리 골라서 ${label}을 만들어 볼게!`, emote: 'wave' },
         ],
       };
     }
@@ -466,7 +680,7 @@ function buildConversationScript(
         turns: [
           { speaker: a, listener: b, text: `"${trimmed}" 생각만 해도 벌써 포근한 기분이 드네.`, emote: 'admire' },
           { speaker: b, listener: a, text: '맞아, 불빛 아래서 파도 소리 들으면 시간이 멈춘 것 같아.', emote: 'chat' },
-          { speaker: c, listener: '모두', text: '랜턴 불빛도 하나 더 밝히면 밤풍경이 완벽해질 거야!', emote: 'wave' },
+          { speaker: c, listener: '모두', text: '랜턴 불빛도 길목에 하나 밝혀두면 밤풍경이 완벽해질 거야!', emote: 'wave' },
         ],
       };
     }
@@ -475,49 +689,46 @@ function buildConversationScript(
         topic: trimmed,
         turns: [
           { speaker: a, listener: '모두', text: `다들 "${trimmed}" 어때? 나는 오늘 기분이 날아갈 것 같아!`, emote: 'wave' },
-          { speaker: b, listener: a, text: '바람이 부드럽고 햇살도 좋아서 산책하기 딱이야.', emote: 'chat' },
+          { speaker: b, listener: a, text: '바람이 부드럽고 들판이 넓어서 산책하기 딱이야.', emote: 'chat' },
           { speaker: c, listener: '모두', text: '이 기분 그대로 다 같이 잠깐 춤이라도 출까?', emote: 'dance' },
           { speaker: a, listener: c, text: '콜! 작은 섬에서 제일 신나는 순간을 만들자!', emote: 'dance' },
         ],
       };
     }
-    // Generic custom user topic woven cleanly into natural 3-way dialogue
     return {
       topic: trimmed,
       turns: [
         { speaker: a, listener: b, text: `${b}, 방금 "${trimmed}"에 대해 생각해 봤어?`, emote: 'wave' },
-        { speaker: b, listener: a, text: `오, "${trimmed}"! 우리 섬이랑 묘하게 잘 어울리는 이야기네.`, emote: 'chat' },
+        { speaker: b, listener: a, text: `오, "${trimmed}"! 우리 오픈월드 섬이랑 묘하게 잘 어울리는 이야기네.`, emote: 'chat' },
         { speaker: c, listener: '모두', text: '나도 끼워줘! 그런 얘기는 모닥불 앞에서 계속 나누면 재밌겠다.', emote: 'chat' },
         { speaker: a, listener: '모두', text: '그래, 우리만의 작은 섬 이야기가 하나 더 늘었네!', emote: 'dance' },
       ],
     };
   }
 
-  // Contextual reaction if there is a real sign on the island
   const signs = getPostedSigns(world);
-  if (signs.length > 0 && rng() < 0.25) {
+  if (signs.length > 0 && rng() < 0.22) {
     const sign = pick(signs, rng);
     return {
       topic: '섬의 표지판 이야기',
       turns: [
         { speaker: a, listener: b, text: `${b}, 아까 "${sign.text}" 표지판 읽어봤어?`, emote: 'wave' },
         { speaker: b, listener: a, text: '응! 지나가다 보고 마음이 참 따뜻해졌어.', emote: 'admire' },
-        { speaker: a, listener: b, text: '이렇게 서로 남긴 문구가 쌓이니까 진짜 우리 섬 같다.', emote: 'chat' },
+        { speaker: a, listener: b, text: '이렇게 서로 남긴 문구가 쌓이니까 진짜 우리 마을 같다.', emote: 'chat' },
       ],
     };
   }
 
-  // Contextual reaction to existing structures
   const structures = findTiles(world.board, (t) => Boolean(t.structure));
-  if (structures.length >= 4 && rng() < 0.25) {
+  if (structures.length >= 4 && rng() < 0.22) {
     const sample = pick(structures, rng);
     const sLabel = STRUCTURE_LABELS[sample.tile.structure as Exclude<StructureKind, ''>];
     return {
       topic: `${sLabel} 구경하기`,
       turns: [
         { speaker: a, listener: b, text: `저기 놓인 ${sLabel} 보니까 섬이 진짜 아늑해지지 않았어?`, emote: 'admire' },
-        { speaker: b, listener: a, text: `맞아! ${sLabel} 덕분에 여기저기 구경하는 재미가 생겼어.`, emote: 'chat' },
-        { speaker: c, listener: '모두', text: '다음엔 옆에 어울리는 소품도 하나 더 놓아보자!', emote: 'wave' },
+        { speaker: b, listener: a, text: `맞아! 주변 들판이 탁 트여서 ${sLabel}이 더 돋보이는 것 같아.`, emote: 'chat' },
+        { speaker: c, listener: '모두', text: '이 여유로운 풍경 그대로 천천히 가꿔 나가자!', emote: 'wave' },
       ],
     };
   }
@@ -532,7 +743,7 @@ function buildConversationScript(
 
 /**
  * Start a multi-turn AI-to-AI conversation right away!
- * Participants gather close together, face each other, and take turns speaking sequentially.
+ * Participants gather close together on walkable ground, face each other, and take turns speaking.
  */
 export function startAiConversation(
   world: IslandWorldState,
@@ -547,7 +758,6 @@ export function startAiConversation(
   const speed = options?.speed ?? 1;
   const rng = createRng(hashSeed(`${world.seed}:conv:${world.step}:${now % 100000}:${customTopic ?? ''}`));
 
-  // Pick participants: user-triggered topics gather all 3; spontaneous chats pick 2 or 3
   const pool = [...RESIDENT_NAMES];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -572,11 +782,16 @@ export function startAiConversation(
     lastSpeech: a.lastSpeech ? { ...a.lastSpeech } : undefined,
   }));
 
-  // Compute cozy gathering center near first participant (clamped gently inside island plateau)
+  // Anchor near the first participant (avoiding pond water)
   const anchor = nextActors.find((a) => a.name === participants[0]) ?? nextActors[0];
-  const centerX = Math.max(0.4, Math.min(world.size - 1.4, anchor.x));
-  const centerY = Math.max(0.4, Math.min(world.size - 1.4, anchor.y));
-  const radius = participants.length === 2 ? 0.46 : 0.62;
+  let centerX = Math.max(1, Math.min(world.size - 2, anchor.x));
+  let centerY = Math.max(1, Math.min(world.size - 2, anchor.y));
+  const anchorTile = world.board[clampGrid(centerY, world.size)]?.[clampGrid(centerX, world.size)];
+  if (anchorTile?.biome === 'water') {
+    centerX = Math.floor(world.size / 2);
+    centerY = Math.floor(world.size / 2);
+  }
+  const radius = participants.length === 2 ? 0.52 : 0.68;
 
   participants.forEach((pName, idx) => {
     const actor = nextActors.find((a) => a.name === pName);
@@ -594,7 +809,6 @@ export function startAiConversation(
     actor.nextDecisionAt = now + 8500;
   });
 
-  // Deliver turn 1 immediately
   const [firstTurn, ...restTurns] = script.turns;
   const firstSpeaker = nextActors.find((a) => a.name === firstTurn.speaker);
   if (firstSpeaker) {
@@ -615,7 +829,7 @@ export function startAiConversation(
     step: world.step + 1,
   };
 
-  const turnDelay = Math.max(950, Math.round(2150 / Math.max(1, speed)));
+  const turnDelay = Math.max(1000, Math.round(2200 / Math.max(1, speed)));
   const activeConversation: ActiveConversation | undefined =
     restTurns.length > 0
       ? {
@@ -653,7 +867,7 @@ function advanceActiveConversation(
   world: IslandWorldState,
   now: number,
   speed: number,
-  creativeAi: boolean,
+  aiBuildPace: AiBuildPace,
 ): IslandWorldState {
   const conv = world.activeConversation;
   if (!conv || conv.queue.length === 0) {
@@ -675,7 +889,6 @@ function advanceActiveConversation(
     speaker.activityUntil = now + 2600;
     speaker.lastAction = `${turn.listener}에게 답함: "${turn.text}"`;
 
-    // Listeners smoothly turn toward the active speaker
     for (const pName of conv.participants) {
       if (pName === speaker.name) continue;
       const peer = nextActors.find((a) => a.name === pName);
@@ -687,7 +900,6 @@ function advanceActiveConversation(
         }
       }
     }
-    // Speaker faces their direct listener (if a specific person)
     if (turn.listener !== '모두') {
       const targetPeer = nextActors.find((a) => a.name === turn.listener);
       if (targetPeer) {
@@ -718,56 +930,55 @@ function advanceActiveConversation(
   });
 
   let nextActive: ActiveConversation | undefined;
+  let nextLastAiBuildAt = world.lastAiBuildAt;
+
   if (remaining.length > 0) {
-    const turnDelay = Math.max(950, Math.round(2150 / Math.max(1, speed)));
+    const turnDelay = Math.max(1000, Math.round(2200 / Math.max(1, speed)));
     nextActive = {
       ...conv,
       queue: remaining,
       nextTurnAt: now + turnDelay,
     };
   } else {
-    // Conversation finished! Release participants & execute optional agreed follow-up build!
     const rng = createRng(hashSeed(`${world.seed}:followup:${conv.id}:${now % 10000}`));
     conv.participants.forEach((pName, i) => {
       const actor = nextActors.find((a) => a.name === pName);
       if (actor) {
-        actor.nextDecisionAt = now + 1500 + i * 700;
+        actor.nextDecisionAt = now + 1800 + i * 750;
       }
     });
 
-    if (conv.followUpBuild && speaker) {
-      const emptyTiles = findTiles(nextBoard, (t) => !t.structure && !t.item);
-      if (emptyTiles.length > 0) {
-        const sorted = [...emptyTiles].sort(
-          (t1, t2) => Math.hypot(t1.x - speaker.x, t1.y - speaker.y) - Math.hypot(t2.x - speaker.x, t2.y - speaker.y),
-        );
-        const spot = sorted[0];
-        const cost = STRUCTURE_COSTS[conv.followUpBuild];
-        if (creativeAi || speaker.bag[cost] > 0) {
-          if (!creativeAi && speaker.bag[cost] > 0) {
-            speaker.bag[cost] -= 1;
-          }
-          const tile = nextBoard[spot.y][spot.x];
-          tile.structure = conv.followUpBuild;
-          tile.builtAt = now;
-          tile.variant = rng();
-          const standOffsetX = spot.x > (world.size - 1) / 2 ? -0.42 : 0.42;
-          speaker.prevX = speaker.x;
-          speaker.prevY = speaker.y;
-          speaker.x = spot.x + standOffsetX;
-          speaker.y = spot.y;
-          speaker.facing = Math.atan2(-standOffsetX, 0);
-          speaker.activity = 'build';
-          speaker.activityUntil = now + 2600;
-          const label = STRUCTURE_LABELS[conv.followUpBuild];
-          nextLogs.push({
-            id: nextLogId++,
-            step: world.step + 1,
-            agent: speaker.name,
-            description: `대화에서 나눈 대로 (${spot.x}, ${spot.y})에 ${label}을 바로 지었어요!`,
-            kind: 'build',
-          });
+    // Only follow up with an actual build when AI build pace & cooldown allow it!
+    if (conv.followUpBuild && speaker && canAiBuildNow(world, speaker, aiBuildPace, now, speed)) {
+      const cost = STRUCTURE_COSTS[conv.followUpBuild];
+      const canAfford = aiBuildPace === 'active' || speaker.bag[cost] > 0;
+      const spot = canAfford ? pickOrganicBuildSpot(nextBoard, speaker, conv.followUpBuild, rng) : null;
+      if (spot) {
+        if (aiBuildPace !== 'active' && speaker.bag[cost] > 0) {
+          speaker.bag[cost] -= 1;
         }
+        const tile = nextBoard[spot.y][spot.x];
+        tile.structure = conv.followUpBuild;
+        tile.builtAt = now;
+        tile.variant = rng();
+        const standOffsetX = spot.x > (world.size - 1) / 2 ? -0.45 : 0.45;
+        speaker.prevX = speaker.x;
+        speaker.prevY = speaker.y;
+        speaker.x = spot.x + standOffsetX;
+        speaker.y = spot.y;
+        speaker.facing = Math.atan2(-standOffsetX, 0);
+        speaker.activity = 'build';
+        speaker.activityUntil = now + 2600;
+        speaker.lastBuiltAt = now;
+        nextLastAiBuildAt = now;
+        const label = STRUCTURE_LABELS[conv.followUpBuild];
+        nextLogs.push({
+          id: nextLogId++,
+          step: world.step + 1,
+          agent: speaker.name,
+          description: `대화에서 나눈 대로 (${spot.x}, ${spot.y})에 ${label}을 천천히 지었어요.`,
+          kind: 'build',
+        });
       }
     }
   }
@@ -778,23 +989,23 @@ function advanceActiveConversation(
     board: nextBoard,
     actors: nextActors,
     activeConversation: nextActive,
+    lastAiBuildAt: nextLastAiBuildAt,
     speechHistory: [...world.speechHistory.slice(-45), msg],
     logs: nextLogs,
   };
 }
 
 /**
- * Advance a single free-willed resident by one rich spontaneous action.
- * Residents can roam freely across the grid, sandy beach, and wooden pier,
- * sit on benches, warm up by campfires, dance, fish, start multi-turn AI-to-AI
- * conversations, share materials, react to player builds, and creatively decorate!
+ * Advance a single free-willed resident by one rich open-world spontaneous action.
+ * Emphasizes exploration across biomes (meadow, forest, hills, pond, sandy shore, pier),
+ * multi-turn socializing, resting, gathering, and tasteful, well-paced building.
  */
 export function stepResidentAutonomy(
   world: IslandWorldState,
   residentName: ResidentName,
   options: {
     autonomy: AutonomyLevel;
-    creativeAi: boolean;
+    aiBuildPace: AiBuildPace;
     speed?: number;
     now?: number;
   },
@@ -803,6 +1014,7 @@ export function stepResidentAutonomy(
   sound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none';
 } {
   const now = options.now ?? Date.now();
+  const speed = options.speed ?? 1;
   const actorIndex = world.actors.findIndex((a) => a.name === residentName);
   if (actorIndex === -1) return { next: world, sound: 'none' };
 
@@ -819,13 +1031,12 @@ export function stepResidentAutonomy(
   const size = world.size;
   const mid = (size - 1) / 2;
 
-  // Occasionally shift mood organically
-  if (rng() < 0.28) {
+  if (rng() < 0.26) {
     me.mood = pick(MOODS, rng);
   }
 
-  // Creative AI periodically forages naturally so residents never stall with empty bags
-  if (options.creativeAi && me.bag.wood + me.bag.stone < 2 && rng() < 0.5) {
+  // Only auto-refill in 'active' build pace; in 'relaxed', residents forage naturally!
+  if (options.aiBuildPace === 'active' && me.bag.wood + me.bag.stone < 2 && rng() < 0.35) {
     me.bag.wood += 1;
     me.bag.stone += 1;
   }
@@ -833,6 +1044,7 @@ export function stepResidentAutonomy(
   let description = '';
   let logKind: LogEntry['kind'] = 'walk';
   let sound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none' = 'none';
+  let nextLastAiBuildAt = world.lastAiBuildAt;
   const nextSpeech: ChatMessage[] = [...world.speechHistory];
   const nextLogs = [...world.logs.slice(-140)];
   let nextLogId = (nextLogs[nextLogs.length - 1]?.id ?? 0) + 1;
@@ -877,15 +1089,15 @@ export function stepResidentAutonomy(
     me.x = tx;
     me.y = ty;
     me.activity = sprint ? 'sprint' : 'walk';
-    me.activityUntil = now + (sprint ? 1600 : 2100);
+    me.activityUntil = now + (sprint ? 1900 : 2500);
   };
 
-  // --- PRIORITY 1: React enthusiastically if the player just placed something nearby! ---
+  // --- PRIORITY 1: React enthusiastically if the player just placed something! ---
   const recentBuild = world.lastUserAction;
-  const userBuiltRecently = recentBuild && now - recentBuild.at < 9000;
+  const userBuiltRecently = recentBuild && now - recentBuild.at < 9500;
   if (userBuiltRecently && rng() < 0.45) {
-    const targetX = Math.max(0, Math.min(size - 1, recentBuild.x + (rng() > 0.5 ? 0.55 : -0.55)));
-    const targetY = Math.max(0, Math.min(size - 1, recentBuild.y + (rng() > 0.5 ? 0.55 : -0.55)));
+    const targetX = Math.max(0, Math.min(size - 1, recentBuild.x + (rng() > 0.5 ? 0.65 : -0.65)));
+    const targetY = Math.max(0, Math.min(size - 1, recentBuild.y + (rng() > 0.5 ? 0.65 : -0.65)));
     moveActorTo(targetX, targetY, true);
     me.facing = Math.atan2(recentBuild.x - targetX, recentBuild.y - targetY);
     me.activity = 'admire';
@@ -913,7 +1125,6 @@ export function stepResidentAutonomy(
     };
   }
 
-  // Gather awareness of the world
   const onGrid = isOnGrid(me.x, me.y, size);
   const gx = clampGrid(me.x, size);
   const gy = clampGrid(me.y, size);
@@ -921,9 +1132,10 @@ export function stepResidentAutonomy(
 
   const benches = findTiles(nextBoard, (t) => t.structure === 'bench');
   const campfires = findTiles(nextBoard, (t) => t.structure === 'campfire');
-  const items = findTiles(nextBoard, (t) => Boolean(t.item));
-  const emptyTiles = findTiles(nextBoard, (t) => !t.structure && !t.item);
-  const allStructures = findTiles(nextBoard, (t) => Boolean(t.structure));
+  const items = findTiles(nextBoard, (t) => Boolean(t.item) && t.biome !== 'water');
+  const hillTiles = findTiles(nextBoard, (t) => t.biome === 'hill' && !t.structure);
+  const pondTiles = findTiles(nextBoard, (t) => t.biome === 'water');
+  const walkableTiles = findTiles(nextBoard, (t) => t.biome !== 'water');
 
   const peers = nextActors
     .filter((a) => a.name !== me.name)
@@ -931,14 +1143,18 @@ export function stepResidentAutonomy(
     .sort((a, b) => a.dist - b.dist);
   const nearestPeer = peers[0];
 
+  const allowedToBuild = canAiBuildNow(world, me, options.aiBuildPace, now, speed);
+  const hasAnyMaterial = me.bag.wood > 0 || me.bag.stone > 0;
+
   type DesireKind =
-    | 'roam_grid'
+    | 'roam_open_world'
+    | 'explore_hill'
+    | 'visit_pond'
     | 'roam_beach'
     | 'visit_pier_fish'
     | 'pickup_item'
     | 'forage_shore'
-    | 'build_creative'
-    | 'remodel_dismantle'
+    | 'build_thoughtful'
     | 'sit_bench'
     | 'warm_campfire'
     | 'chat_neighbor'
@@ -947,38 +1163,40 @@ export function stepResidentAutonomy(
     | 'monologue';
 
   const desires: Array<{ kind: DesireKind; weight: number }> = [
-    { kind: 'roam_grid', weight: 1.9 },
-    { kind: 'roam_beach', weight: 1.55 },
-    { kind: 'visit_pier_fish', weight: 1.15 },
-    { kind: 'dance_joy', weight: me.mood === '신남' ? 2.0 : 0.85 },
-    { kind: 'monologue', weight: 0.7 },
+    { kind: 'roam_open_world', weight: 2.8 },
+    { kind: 'roam_beach', weight: 1.45 },
+    { kind: 'visit_pier_fish', weight: 1.1 },
+    { kind: 'dance_joy', weight: me.mood === '신남' ? 1.85 : 0.75 },
+    { kind: 'monologue', weight: 0.75 },
   ];
 
-  if (items.length > 0 && me.bag.wood + me.bag.stone < 6) {
-    desires.push({ kind: 'pickup_item', weight: 2.4 });
+  if (hillTiles.length > 0) {
+    desires.push({ kind: 'explore_hill', weight: 1.35 });
+  }
+  if (pondTiles.length > 0) {
+    desires.push({ kind: 'visit_pond', weight: 1.05 });
+  }
+  if (items.length > 0 && me.bag.wood + me.bag.stone < 5) {
+    desires.push({ kind: 'pickup_item', weight: 1.8 });
   }
   if (me.bag.wood + me.bag.stone < 2) {
-    desires.push({ kind: 'forage_shore', weight: 2.1 });
+    desires.push({ kind: 'forage_shore', weight: 1.35 });
   }
-  if (emptyTiles.length > 0 && (options.creativeAi || me.bag.wood > 0 || me.bag.stone > 0)) {
-    const buildBoost = me.mood === '창작욕' ? 1.45 : 1.0;
-    const crowdPenalty = allStructures.length > size * size * 0.58 ? 0.35 : 1.0;
-    desires.push({ kind: 'build_creative', weight: 3.0 * buildBoost * crowdPenalty });
-  }
-  if (allStructures.length > size * size * 0.52) {
-    desires.push({ kind: 'remodel_dismantle', weight: 1.25 });
+  if (allowedToBuild && (options.aiBuildPace === 'active' || hasAnyMaterial)) {
+    const paceWeight = options.aiBuildPace === 'active' ? 1.85 : 0.82;
+    const moodBoost = me.mood === '창작욕' ? 1.3 : 1.0;
+    desires.push({ kind: 'build_thoughtful', weight: paceWeight * moodBoost });
   }
   if (benches.length > 0) {
-    desires.push({ kind: 'sit_bench', weight: me.mood === '여유' || me.mood === '평온' ? 2.1 : 1.2 });
+    desires.push({ kind: 'sit_bench', weight: me.mood === '여유' || me.mood === '평온' ? 2.0 : 1.15 });
   }
   if (campfires.length > 0) {
-    desires.push({ kind: 'warm_campfire', weight: 1.65 });
+    desires.push({ kind: 'warm_campfire', weight: 1.6 });
   }
-  // High weight for starting real multi-turn AI-to-AI conversations when no conversation is active!
   if (nearestPeer && !world.activeConversation) {
-    desires.push({ kind: 'chat_neighbor', weight: nearestPeer.dist < 3.4 ? 3.5 : 2.1 });
+    desires.push({ kind: 'chat_neighbor', weight: nearestPeer.dist < 5.0 ? 3.2 : 1.8 });
     if (me.bag.wood + me.bag.stone >= 3) {
-      desires.push({ kind: 'gift_neighbor', weight: 0.85 });
+      desires.push({ kind: 'gift_neighbor', weight: 0.75 });
     }
   }
 
@@ -1000,29 +1218,69 @@ export function stepResidentAutonomy(
     const convWorld = startAiConversation(world, undefined, {
       participants,
       now,
-      speed: options.speed ?? 1,
+      speed,
     });
     return { next: convWorld, sound: 'say' };
   }
 
-  if (chosen === 'roam_grid') {
-    const tx = Math.floor(rng() * size) + (rng() - 0.5) * 0.36;
-    const ty = Math.floor(rng() * size) + (rng() - 0.5) * 0.36;
-    const sprint = rng() < 0.32 || me.mood === '신남';
+  if (chosen === 'roam_open_world' && walkableTiles.length > 0) {
+    // Pick a natural walking step within 2..6 tiles so they smoothly traverse the vast open world
+    const nearby = walkableTiles.filter((t) => {
+      const d = Math.hypot(t.x - me.x, t.y - me.y);
+      return d >= 1.5 && d <= 6.2;
+    });
+    const dest = pick(nearby.length > 0 ? nearby : walkableTiles, rng);
+    const tx = dest.x + (rng() - 0.5) * 0.34;
+    const ty = dest.y + (rng() - 0.5) * 0.34;
+    const sprint = rng() < 0.25 || me.mood === '신남';
     moveActorTo(tx, ty, sprint);
     description = sprint
-      ? `(${Math.round(tx)}, ${Math.round(ty)}) 부근으로 신나게 달려갔어요.`
-      : `(${Math.round(tx)}, ${Math.round(ty)}) 쪽으로 자유롭게 산책했어요.`;
+      ? `${BIOME_LABELS[dest.tile.biome]} (${dest.x}, ${dest.y}) 쪽으로 신나게 달려갔어요.`
+      : `${BIOME_LABELS[dest.tile.biome]} (${dest.x}, ${dest.y}) 부근을 자유롭게 산책했어요.`;
     logKind = 'walk';
     sound = 'walk';
-  } else if (chosen === 'roam_beach') {
-    const angle = rng() * Math.PI * 2;
-    const beachRadius = size * 0.5 + 0.95 + rng() * 0.65;
-    const tx = mid + Math.cos(angle) * beachRadius;
-    const ty = mid + Math.sin(angle) * beachRadius;
-    moveActorTo(tx, ty, false);
+  } else if (chosen === 'explore_hill' && hillTiles.length > 0) {
+    const hill = pick(hillTiles, rng);
+    moveActorTo(hill.x, hill.y, false);
     me.activity = 'admire';
-    me.facing = Math.atan2(Math.cos(angle), Math.sin(angle));
+    me.activityUntil = now + 4200;
+    me.facing = Math.atan2(hill.x - mid, hill.y - mid);
+    if (rng() < 0.55) {
+      setSpeech(me, '언덕 꼭대기에서 내려다보니 섬이 정말 넓고 평화로워요!', '모두', '언덕 전망');
+    }
+    description = `높은 언덕 (${hill.x}, ${hill.y})에 올라가 탁 트인 섬 풍경을 감상했어요.`;
+    logKind = 'emote';
+    sound = 'walk';
+  } else if (chosen === 'visit_pond' && pondTiles.length > 0) {
+    const pond = pick(pondTiles, rng);
+    // Stand on an adjacent dry bank tile facing the pond
+    const bankCandidates = walkableTiles
+      .filter((t) => Math.hypot(t.x - pond.x, t.y - pond.y) <= 1.6)
+      .sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
+    const bank = bankCandidates[0] ?? walkableTiles[0];
+    moveActorTo(bank.x, bank.y, false);
+    me.facing = Math.atan2(pond.x - bank.x, pond.y - bank.y);
+    me.activity = 'admire';
+    me.activityUntil = now + 4000;
+    if (rng() < 0.55) {
+      setSpeech(me, '작은 연못에 하늘이 그대로 비쳐서 반짝거려요.', '모두', '연못 구경');
+    }
+    description = `작은 연못가에 들러 잔잔한 물결을 바라보았어요.`;
+    logKind = 'emote';
+    sound = 'walk';
+  } else if (chosen === 'roam_beach') {
+    const sandTiles = findTiles(nextBoard, (t) => t.biome === 'sand' && !t.structure);
+    if (sandTiles.length > 0 && rng() < 0.7) {
+      const sand = pick(sandTiles, rng);
+      moveActorTo(sand.x, sand.y, false);
+      me.facing = Math.atan2(sand.x - mid, sand.y - mid);
+    } else {
+      const angle = rng() * Math.PI * 2;
+      const beachRadius = size * 0.5 + 0.85;
+      moveActorTo(mid + Math.cos(angle) * beachRadius, mid + Math.sin(angle) * beachRadius, false);
+      me.facing = Math.atan2(Math.cos(angle), Math.sin(angle));
+    }
+    me.activity = 'admire';
     description = '모래사장 해변가로 내려가 파도를 구경했어요.';
     if (rng() < 0.4) {
       setSpeech(me, '모래가 따뜻하고 파도 소리가 가까워요.', '모두', '해변 산책');
@@ -1030,14 +1288,14 @@ export function stepResidentAutonomy(
     logKind = 'walk';
     sound = 'walk';
   } else if (chosen === 'visit_pier_fish') {
-    const pierDist = size * 0.5 + 1.85;
+    const pierDist = size * 0.5 + 1.95;
     const pierAngle = Math.PI / 2 - 0.25;
     const tx = mid + Math.cos(pierAngle) * pierDist;
     const ty = mid + Math.sin(pierAngle) * pierDist;
     moveActorTo(tx, ty, false);
     me.facing = pierAngle;
     me.activity = 'fish';
-    me.activityUntil = now + 4800;
+    me.activityUntil = now + 5200;
     const line =
       rng() < 0.6
         ? '부두 끝에서 낚싯대를 드리웠어요. 물고기가 물까요?'
@@ -1051,7 +1309,7 @@ export function stepResidentAutonomy(
       (a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y),
     );
     const target = sorted[0];
-    moveActorTo(target.x, target.y, Math.hypot(target.x - me.x, target.y - me.y) > 2.2);
+    moveActorTo(target.x, target.y, Math.hypot(target.x - me.x, target.y - me.y) > 4.0);
     const mat = target.tile.item as Exclude<MaterialKind, ''>;
     me.bag[mat] += 1;
     nextBoard[target.y][target.x].item = '';
@@ -1060,25 +1318,25 @@ export function stepResidentAutonomy(
     logKind = 'take';
     sound = 'take';
   } else if (chosen === 'forage_shore') {
-    const angle = rng() * Math.PI * 2;
-    const rDist = size * 0.5 + 0.85;
-    moveActorTo(mid + Math.cos(angle) * rDist, mid + Math.sin(angle) * rDist, false);
+    const sandTiles = findTiles(nextBoard, (t) => t.biome === 'sand' && !t.structure);
+    if (sandTiles.length > 0) {
+      const sand = pick(sandTiles, rng);
+      moveActorTo(sand.x, sand.y, false);
+    } else {
+      const angle = rng() * Math.PI * 2;
+      const rDist = size * 0.5 + 0.75;
+      moveActorTo(mid + Math.cos(angle) * rDist, mid + Math.sin(angle) * rDist, false);
+    }
     const found: Exclude<MaterialKind, ''> = rng() > 0.5 ? 'wood' : 'stone';
-    me.bag[found] += 2;
+    me.bag[found] += 1;
     me.activity = 'gather';
     const line =
       found === 'wood' ? '해변에 떠밀려 온 튼튼한 유목을 주웠어요!' : '반질반질한 해변 조약돌을 찾았어요!';
     setSpeech(me, line, '모두', '해변 채집');
-    description = `해변에서 ${MATERIAL_LABELS[found]} +2를 채집했어요.`;
+    description = `해변에서 ${MATERIAL_LABELS[found]} +1을 채집했어요.`;
     logKind = 'take';
     sound = 'take';
-  } else if (chosen === 'build_creative' && emptyTiles.length > 0) {
-    const sortedEmpty = [...emptyTiles].sort(
-      (a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y),
-    );
-    const pickPool = sortedEmpty.slice(0, Math.min(4, sortedEmpty.length));
-    const spot = pick(pickPool, rng);
-
+  } else if (chosen === 'build_thoughtful' && allowedToBuild) {
     const allStructs: Exclude<StructureKind, ''>[] = [
       'path',
       'bench',
@@ -1091,64 +1349,60 @@ export function stepResidentAutonomy(
       'cairn',
       'well',
     ];
-    const affordable = options.creativeAi
-      ? allStructs
-      : allStructs.filter((s) => me.bag[STRUCTURE_COSTS[s]] > 0);
-
+    const affordable =
+      options.aiBuildPace === 'active'
+        ? allStructs
+        : allStructs.filter((s) => me.bag[STRUCTURE_COSTS[s]] > 0);
     const preferredAffordable = affordable.filter((s) => meta.preferredStructures.includes(s));
     const chosenStruct =
       preferredAffordable.length > 0 && rng() < 0.65
         ? pick(preferredAffordable, rng)
         : pick(affordable.length > 0 ? affordable : allStructs, rng);
 
-    const standOffsetX = spot.x > mid ? -0.42 : 0.42;
-    moveActorTo(spot.x + standOffsetX, spot.y, false);
-    me.facing = Math.atan2(-standOffsetX, 0);
-    me.activity = 'build';
-    me.activityUntil = now + 2600;
+    const spot = pickOrganicBuildSpot(nextBoard, me, chosenStruct, rng);
+    if (spot) {
+      const standOffsetX = spot.x > mid ? -0.45 : 0.45;
+      moveActorTo(spot.x + standOffsetX, spot.y, false);
+      me.facing = Math.atan2(-standOffsetX, 0);
+      me.activity = 'build';
+      me.activityUntil = now + 2800;
+      me.lastBuiltAt = now;
+      nextLastAiBuildAt = now;
 
-    const cost = STRUCTURE_COSTS[chosenStruct];
-    if (!options.creativeAi && me.bag[cost] > 0) {
-      me.bag[cost] -= 1;
-    }
-
-    const tile = nextBoard[spot.y][spot.x];
-    tile.structure = chosenStruct;
-    tile.builtAt = now;
-    tile.variant = rng();
-
-    if (chosenStruct === 'sign') {
-      const signText = pick(SPONTANEOUS_SIGNS[me.name], rng);
-      tile.text = signText;
-      setSpeech(me, `표지판에 "${signText}"라고 적어두었어요.`, '모두', '표지판 기록');
-      description = `(${spot.x}, ${spot.y})에 표지판을 세웠어요: "${signText}"`;
-    } else {
-      tile.text = '';
-      if (rng() < 0.5) {
-        setSpeech(me, `여기에 ${STRUCTURE_LABELS[chosenStruct]}을 새로 꾸며봤어요!`, '모두', '섬 꾸미기');
+      const cost = STRUCTURE_COSTS[chosenStruct];
+      if (options.aiBuildPace !== 'active' && me.bag[cost] > 0) {
+        me.bag[cost] -= 1;
       }
-      description = `(${spot.x}, ${spot.y})에 ${STRUCTURE_LABELS[chosenStruct]}을 자유롭게 만들었어요.`;
+
+      const tile = nextBoard[spot.y][spot.x];
+      tile.structure = chosenStruct;
+      tile.builtAt = now;
+      tile.variant = rng();
+
+      if (chosenStruct === 'sign') {
+        const signText = pick(SPONTANEOUS_SIGNS[me.name], rng);
+        tile.text = signText;
+        setSpeech(me, `표지판에 "${signText}"라고 적어두었어요.`, '모두', '표지판 기록');
+        description = `(${spot.x}, ${spot.y})에 표지판을 세웠어요: "${signText}"`;
+      } else {
+        tile.text = '';
+        if (rng() < 0.55) {
+          setSpeech(me, `여기에 어울리는 ${STRUCTURE_LABELS[chosenStruct]}을 하나 꾸며봤어요.`, '모두', '섬 꾸미기');
+        }
+        description = `(${spot.x}, ${spot.y})에 ${STRUCTURE_LABELS[chosenStruct]}을 여유롭게 배치했어요.`;
+      }
+      logKind = 'build';
+      sound = 'build';
+    } else {
+      me.activity = 'admire';
+      description = '섬 주변을 둘러보며 여백 있는 풍경을 감상했어요.';
+      logKind = 'walk';
     }
-    logKind = 'build';
-    sound = 'build';
-  } else if (chosen === 'remodel_dismantle' && allStructures.length > 0) {
-    const target = pick(allStructures, rng);
-    const oldStruct = target.tile.structure as Exclude<StructureKind, ''>;
-    moveActorTo(target.x, target.y, false);
-    const refund = STRUCTURE_COSTS[oldStruct];
-    me.bag[refund] += 1;
-    nextBoard[target.y][target.x].structure = '';
-    nextBoard[target.y][target.x].text = '';
-    me.activity = 'build';
-    setSpeech(me, '이 자리는 비워두고 다른 걸 만들어 볼까요?', '모두', '섬 새 단장');
-    description = `(${target.x}, ${target.y})의 ${STRUCTURE_LABELS[oldStruct]}을 정리하고 ${MATERIAL_LABELS[refund]}를 회수했어요.`;
-    logKind = 'dismantle';
-    sound = 'dismantle';
   } else if (chosen === 'sit_bench' && benches.length > 0) {
     const bench = pick(benches, rng);
     moveActorTo(bench.x, bench.y, false);
     me.activity = 'sit';
-    me.activityUntil = now + 4500;
+    me.activityUntil = now + 5200;
     me.mood = '여유';
     if (rng() < 0.55) {
       setSpeech(me, '벤치에 앉아 잠시 쉬니까 정말 평온해요.', '모두', '휴식');
@@ -1159,12 +1413,12 @@ export function stepResidentAutonomy(
   } else if (chosen === 'warm_campfire' && campfires.length > 0) {
     const fire = pick(campfires, rng);
     const angle = rng() * Math.PI * 2;
-    const tx = fire.x + Math.cos(angle) * 0.72;
-    const ty = fire.y + Math.sin(angle) * 0.72;
+    const tx = fire.x + Math.cos(angle) * 0.78;
+    const ty = fire.y + Math.sin(angle) * 0.78;
     moveActorTo(tx, ty, false);
     me.facing = Math.atan2(fire.x - tx, fire.y - ty);
     me.activity = 'warm';
-    me.activityUntil = now + 4200;
+    me.activityUntil = now + 4800;
     if (rng() < 0.55) {
       setSpeech(me, '모닥불 불꽃을 보고 있으면 마음이 따뜻해져요.', '모두', '모닥불');
     }
@@ -1179,8 +1433,8 @@ export function stepResidentAutonomy(
       peer.bag[mat] += 1;
     }
     const angle = Math.atan2(me.y - peer.y, me.x - peer.x);
-    const tx = peer.x + Math.cos(angle) * 0.75;
-    const ty = peer.y + Math.sin(angle) * 0.75;
+    const tx = peer.x + Math.cos(angle) * 0.78;
+    const ty = peer.y + Math.sin(angle) * 0.78;
     moveActorTo(tx, ty, false);
     me.facing = Math.atan2(peer.x - tx, peer.y - ty);
     peer.facing = Math.atan2(tx - peer.x, ty - peer.y);
@@ -1189,8 +1443,8 @@ export function stepResidentAutonomy(
     peer.activityUntil = now + 2600;
 
     const convId = nextConversationId(world);
-    const giftLine = `${peer.name}, ${MATERIAL_LABELS[mat]} 하나 줄게! 멋진 거 만들어!`;
-    const replyLine = `와, 고마워 ${me.name}! 잘 쓸게!`;
+    const giftLine = `${peer.name}, ${MATERIAL_LABELS[mat]} 하나 줄게! 필요할 때 써!`;
+    const replyLine = `와, 고마워 ${me.name}! 잘 챙겨둘게!`;
     me.lastSpeech = { text: giftLine, to: peer.name, at: now };
     peer.lastSpeech = { text: replyLine, to: me.name, at: now + 200 };
     nextSpeech.push(
@@ -1219,7 +1473,7 @@ export function stepResidentAutonomy(
     sound = 'take';
   } else if (chosen === 'dance_joy') {
     me.activity = 'dance';
-    me.activityUntil = now + 3200;
+    me.activityUntil = now + 3400;
     me.mood = '신남';
     if (rng() < 0.6) {
       setSpeech(me, '기분이 좋아서 저절로 콧노래가 나와요! 랄랄라~', '모두', '콧노래');
@@ -1234,7 +1488,7 @@ export function stepResidentAutonomy(
     const line = pick(FREE_MONOLOGUES[me.name], rng);
     setSpeech(me, line, '모두', '혼잣말');
     me.activity = 'admire';
-    me.activityUntil = now + 2600;
+    me.activityUntil = now + 2800;
     description = `"${line}"`;
     logKind = 'say';
     sound = 'say';
@@ -1250,6 +1504,7 @@ export function stepResidentAutonomy(
       step: world.step + 1,
       board: nextBoard,
       actors: nextActors,
+      lastAiBuildAt: nextLastAiBuildAt,
       logs: nextLogs,
       speechHistory: nextSpeech,
     },
@@ -1265,7 +1520,7 @@ export function tickFreeAutonomousWorld(
   world: IslandWorldState,
   options: {
     autonomy: AutonomyLevel;
-    creativeAi: boolean;
+    aiBuildPace: AiBuildPace;
     speed: number;
     now?: number;
   },
@@ -1279,33 +1534,30 @@ export function tickFreeAutonomousWorld(
   let changed = false;
   let lastSound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none' = 'none';
 
-  // 1. Advance active multi-turn AI-to-AI conversation if its next turn is due
   if (current.activeConversation && now >= current.activeConversation.nextTurnAt) {
-    current = advanceActiveConversation(current, now, options.speed, options.creativeAi);
+    current = advanceActiveConversation(current, now, options.speed, options.aiBuildPace);
     changed = true;
     lastSound = 'say';
   }
 
-  // 2. Tick free-roaming residents who are NOT currently locked inside an active conversation
   const busyInChat = new Set<ResidentName>(current.activeConversation?.participants ?? []);
   for (const actor of current.actors) {
     if (busyInChat.has(actor.name)) continue;
     if (now >= actor.nextDecisionAt) {
       const res = stepResidentAutonomy(current, actor.name, {
         autonomy: options.autonomy,
-        creativeAi: options.creativeAi,
+        aiBuildPace: options.aiBuildPace,
         speed: options.speed,
         now,
       });
       const updatedActor = res.next.actors.find((a) => a.name === actor.name);
       if (updatedActor && options.speed > 1 && !res.next.activeConversation?.participants.includes(actor.name)) {
         const delta = updatedActor.nextDecisionAt - now;
-        updatedActor.nextDecisionAt = now + Math.max(420, Math.round(delta / options.speed));
+        updatedActor.nextDecisionAt = now + Math.max(450, Math.round(delta / options.speed));
       }
       current = res.next;
       changed = true;
       if (res.sound !== 'none') lastSound = res.sound;
-      // If a resident just started a conversation, refresh busy set for remaining actors
       if (current.activeConversation) {
         current.activeConversation.participants.forEach((p) => busyInChat.add(p));
       }
@@ -1315,14 +1567,14 @@ export function tickFreeAutonomousWorld(
   return { next: current, changed, sound: lastSound };
 }
 
-/** Trigger an immediate spontaneous island festival! */
+/** Trigger an immediate spontaneous island festival at the central meadow! */
 export function triggerGroupFestival(world: IslandWorldState): IslandWorldState {
   const now = Date.now();
-  const mid = (world.size - 1) / 2;
+  const mid = Math.floor(world.size / 2);
   const lines = [
-    '다 같이 섬 한가운데 모여 축제를 열어요!',
+    '다 같이 캠프장 한가운데 모여 축제를 열어요!',
     '오늘 같은 날엔 신나게 춤춰야죠!',
-    '모두 함께라 이 작은 섬이 정말 좋아요!',
+    '모두 함께라 이 넓은 섬이 정말 좋아요!',
   ];
   const convId = nextConversationId(world);
   let nextChatId = nextChatMessageId(world.speechHistory);
@@ -1330,8 +1582,8 @@ export function triggerGroupFestival(world: IslandWorldState): IslandWorldState 
 
   const nextActors = world.actors.map((a, i) => {
     const angle = (i / world.actors.length) * Math.PI * 2 + 0.4;
-    const tx = mid + Math.cos(angle) * 1.15;
-    const ty = mid + Math.sin(angle) * 1.15;
+    const tx = mid + Math.cos(angle) * 1.25;
+    const ty = mid + Math.sin(angle) * 1.25;
     const text = lines[i % lines.length];
     newMsgs.push({
       id: nextChatId++,
@@ -1371,7 +1623,7 @@ export function triggerGroupFestival(world: IslandWorldState): IslandWorldState 
         id: nextLogId,
         step: world.step + 1,
         agent: '자유 건축',
-        description: '세 주민이 섬 중앙에 모여 신나는 즉흥 축제를 열었어요!',
+        description: '세 주민이 섬 중앙 광장에 모여 신나는 즉흥 축제를 열었어요!',
         kind: 'emote',
       },
     ],
@@ -1392,6 +1644,11 @@ export function applyUserToolOnTile(
 
   const nextBoard: TileData[][] = world.board.map((row) => row.map((t) => ({ ...t })));
   const tile = nextBoard[y][x];
+  // Don't place structures directly underwater (allow building bridges/paths only or dry land)
+  if (tile.biome === 'water' && tool !== 'erase' && tool !== 'path') {
+    return { next: world, changed: false, sound: 'none' };
+  }
+
   const now = Date.now();
   let description = '';
   let label = '';
@@ -1482,7 +1739,6 @@ export function updateSignText(
   };
 }
 
-/** Command a resident to speak AND queue an immediate neighbor reply so residents actually respond! */
 export function commandResidentSay(
   world: IslandWorldState,
   name: ResidentName,
@@ -1561,7 +1817,7 @@ export function giftMaterialsToResident(world: IslandWorldState, name: ResidentN
           mood: '신남' as ResidentMood,
           activity: 'dance' as ResidentActivity,
           activityUntil: now + 2400,
-          lastSpeech: { text: '선물 고마워요! 이걸로 멋진 걸 지어볼게요!', to: '모두' as const, at: now },
+          lastSpeech: { text: '선물 고마워요! 필요할 때 멋지게 써볼게요!', to: '모두' as const, at: now },
         }
       : a,
   );
