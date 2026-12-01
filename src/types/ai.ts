@@ -25,10 +25,25 @@ export interface ResidentDecision {
   memory: string;
 }
 
+export type ActionCategory = 'explore' | 'gather' | 'build' | 'social' | 'rest';
+export type SelectionMode = 'flat' | 'two-stage';
+
+export interface CategoryTrace {
+  available: ActionCategory[];
+  input: string;
+  selected?: ActionCategory;
+  model?: string;
+  response?: string;
+  rawResponse?: string;
+  durationMs?: number;
+  result?: string;
+}
+
 export interface AiSettings {
   model: string;
   endpoint: string;
   timeoutMs: number;
+  selectionMode?: SelectionMode;
 }
 
 export interface AiTrace {
@@ -41,7 +56,8 @@ export interface AiTrace {
   /** Catalog used by this exact request, retained even when the world changes. */
   offeredChoices?: ResidentChoice[];
   choiceId?: string;
-  protocol?: 'legal-choice-v1';
+  protocol?: 'legal-choice-v1' | 'legal-choice-two-stage-v1';
+  category?: CategoryTrace;
   attempt?: 1 | 2;
   retryOf?: string;
   rawResponse?: string;

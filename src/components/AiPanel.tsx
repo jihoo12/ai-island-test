@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, Save } from 'lucide-react';
 import { MODEL_PRESETS, summarizeTracesByModel } from '../ai/modelComparison';
-import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai';
+import type { AiRuntimeStatus, AiSettings, AiTrace, SelectionMode } from '../types/ai';
 
 interface AiPanelProps {
   settings: AiSettings;
@@ -31,7 +31,7 @@ const codeClass = 'mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rou
 
 function TraceEntry({ trace }: { trace: AiTrace }) {
   const time = new Date(trace.at).toLocaleTimeString('ko-KR', { hour12: false });
-  const selectionProtocol = trace.protocol === 'legal-choice-v1';
+  const selectionProtocol = trace.protocol === 'legal-choice-v1' || trace.protocol === 'legal-choice-two-stage-v1';
   const selectedChoice = trace.offeredChoices?.find((choice) => choice.id === trace.choiceId);
   const showReason = trace.status === 'rejected' || trace.status === 'error' || trace.status === 'cancelled';
   return (
@@ -63,6 +63,15 @@ function TraceEntry({ trace }: { trace: AiTrace }) {
           <span className="font-semibold">{trace.status === 'applied' ? '실제 실행 결과' : '처리 결과'}: </span>
           {trace.result || (trace.status === 'pending' ? 'Ollama 응답을 기다리고 있습니다.' : TRACE_LABELS[trace.status])}
         </div>
+        {trace.category && (
+          <details>
+            <summary className="cursor-pointer">1단계 · 행동 종류: {trace.category.selected ?? '미선택'}</summary>
+            <p className="mt-1 text-[11px] text-[#94afa0]">후보: {trace.category.available.join(', ')}</p>
+            {trace.category.result && <p>{trace.category.result}</p>}
+            <pre className={codeClass}>{trace.category.response ?? '받은 응답이 없습니다.'}</pre>
+            <pre className={codeClass}>{trace.category.input}</pre>
+          </details>
+        )}
         {trace.choiceId !== undefined && (
           <div className="rounded-lg bg-black/20 px-2.5 py-2">
             <span className="font-semibold">모델이 고른 선택 ID: </span><code className="break-all">{trace.choiceId}</code>
@@ -80,7 +89,7 @@ function TraceEntry({ trace }: { trace: AiTrace }) {
         )}
         {trace.offeredChoices && (
           <details>
-            <summary className="cursor-pointer">이 요청에 제공한 행동 후보 · {trace.offeredChoices.length}개</summary>
+            <summary className="cursor-pointer">구체 행동 후보 · {trace.offeredChoices.length}개</summary>
             <p className="mt-1 text-[11px] leading-relaxed text-[#94afa0]">후보의 좌표와 인자는 앱이 계산합니다. 모델은 그중 선택 ID를 고르고 문구와 기억을 작성합니다. 실행 직전 세계 상태로 다시 검증합니다.</p>
             <pre className={codeClass}>{JSON.stringify(trace.offeredChoices, null, 2)}</pre>
           </details>
@@ -104,18 +113,20 @@ function TraceEntry({ trace }: { trace: AiTrace }) {
 
 export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelProps) {
   const [model, setModel] = useState(settings.model);
+  const [selectionMode, setSelectionMode] = useState<SelectionMode>(settings.selectionMode ?? 'flat');
   const [endpoint, setEndpoint] = useState(settings.endpoint);
   const [timeoutSeconds, setTimeoutSeconds] = useState(String(settings.timeoutMs / 1000));
   const busy = status.phase === 'thinking';
   useEffect(() => {
     setModel(settings.model);
+    setSelectionMode(settings.selectionMode ?? 'flat');
     setEndpoint(settings.endpoint);
     setTimeoutSeconds(String(settings.timeoutMs / 1000));
-  }, [settings.model, settings.endpoint, settings.timeoutMs]);
+  }, [settings.model, settings.endpoint, settings.timeoutMs, settings.selectionMode]);
 
   const timeout = Number(timeoutSeconds);
   const valid = Boolean(model.trim() && endpoint.trim() && Number.isFinite(timeout) && timeout >= 5 && timeout <= 180);
-  const changed = model.trim() !== settings.model || endpoint.trim() !== settings.endpoint || timeout * 1000 !== settings.timeoutMs;
+  const changed = model.trim() !== settings.model || endpoint.trim() !== settings.endpoint || timeout * 1000 !== settings.timeoutMs || selectionMode !== (settings.selectionMode ?? 'flat');
   const counts = traces.reduce<Record<AiTrace['status'], number>>((total, trace) => {
     total[trace.status] += 1;
     return total;
@@ -140,7 +151,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
         onSubmit={(event) => {
           event.preventDefault();
           if (!valid || busy || !changed) return;
-          onChangeSettings({ model: model.trim(), endpoint: endpoint.trim(), timeoutMs: timeout * 1000 });
+          onChangeSettings({ model: model.trim(), endpoint: endpoint.trim(), timeoutMs: timeout * 1000, selectionMode });
         }}
       >
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Qwen3 모델 선택">
@@ -158,6 +169,14 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
           ))}
           <span className="text-[11px] text-[#9bb3a6]">현재 사용: <code>{settings.model}</code></span>
         </div>
+        <label className="block max-w-xs space-y-1 text-[11px] text-[#9eb9aa]">
+          <span>행동 선택 방식</span>
+          <select className={inputClass} value={selectionMode} disabled={busy}
+            onChange={(event) => setSelectionMode(event.target.value === 'two-stage' ? 'two-stage' : 'flat')}>
+            <option value="flat">한 번에 · 전체 후보</option>
+            <option value="two-stage">두 단계 · 행동 종류부터</option>
+          </select>
+        </label>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.5fr_90px_auto] sm:items-end">
           <label className="space-y-1 text-[11px] text-[#9eb9aa]">
             <span>Ollama 모델</span>
@@ -185,7 +204,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
           <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b\n# 4B 비교 시 추가로\nollama pull qwen3:4b'}</pre>
           <p>기본 주소 <code>/ollama/api/chat</code>은 개발 서버의 로컬 Ollama 프록시를 사용합니다. 준비되면 자율 관찰 탭의 <strong>관찰 시작</strong> 또는 <strong>모델 1회</strong>를 누르세요.</p>
           <p>연결 실패는 관찰을 정지시킵니다. 모델 결정이 거절되면 이유를 전달해 한 번만 보정 요청하고, 두 응답을 각각 기록합니다. 실패한 결정을 대신 만들어 실행하지 않습니다.</p>
-          <p><strong>모델 1회</strong>는 한 턴 판단이며 보정 요청을 포함해 모델을 최대 두 번 호출합니다. 최초·보정 응답이 모두 거절된 턴이 3회 연속이면 관찰과 대기 요청을 정지합니다.</p>
+          <p><strong>모델 1회</strong>는 한 턴 판단이며 보정까지 포함하면 한 번에 방식은 최대 2회, 두 단계 방식은 최대 4회 모델을 호출합니다. 최초·보정 응답이 모두 거절된 턴이 3회 연속이면 관찰과 대기 요청을 정지합니다.</p>
         </div>
       </details>
 

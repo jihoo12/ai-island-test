@@ -1,6 +1,7 @@
 import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai.ts';
 import type { AiBuildPace, IslandWorldState, ResidentName, TimeOfDay } from '../types/sandbox.ts';
 import { OllamaRequestError, requestOllamaChat } from './ollamaClient.ts';
+import { prepareCategoryRequest, resolveCategory, restrictTurnToCategory } from './actionCategories.ts';
 import { applyResidentDecision, prepareResidentTurn, resolveResidentChoice } from './residentActions.ts';
 
 type Sound = 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none';
@@ -62,6 +63,9 @@ export class ResidentAgentRunner {
     if (this.active) return 'busy';
     const now = this.hooks.now ?? Date.now;
     const startedAt = now();
+    const twoStage = settings.selectionMode === 'two-stage';
+    const protocol = twoStage ? 'legal-choice-two-stage-v1' as const : 'legal-choice-v1' as const;
+    const request = this.hooks.request ?? requestOllamaChat;
     const active = {
       controller: new AbortController(),
       trace: {
@@ -71,7 +75,7 @@ export class ResidentAgentRunner {
         status: 'pending',
         model: settings.model,
         input: '',
-        protocol: 'legal-choice-v1',
+        protocol,
         attempt: 1,
         offeredChoices: [],
       } satisfies AiTrace as AiTrace,
@@ -92,64 +96,85 @@ export class ResidentAgentRunner {
             status: 'pending',
             model: settings.model,
             input: '',
-            protocol: 'legal-choice-v1',
+            protocol,
             attempt,
             retryOf: firstTraceId,
             offeredChoices: [],
           };
         }
         // Keep this request's catalog. A later world snapshot must not retarget its ID.
-        const turn = prepareResidentTurn(this.hooks.getWorld(), resident, { ...options, now: requestedAt });
-        const messages = correction
-          ? [...turn.messages, {
-            role: 'user' as const,
-            content: JSON.stringify({
-              correction,
-              instruction: 'Choose again from the current choices. Return only choice, text, memory.',
-            }),
-          }]
-          : turn.messages;
-        active.trace = {
-          ...active.trace,
-          input: JSON.stringify(messages, null, 2),
-          offeredChoices: turn.choices,
-        };
-        this.hooks.onTrace(active.trace);
-        this.hooks.onStatus({ phase: 'thinking', resident, completed: this.completed });
-        if (this.active !== active) return 'cancelled';
-
-        const reply = await (this.hooks.request ?? requestOllamaChat)({
-          ...settings,
-          messages,
-          schema: turn.schema,
-          signal: active.controller.signal,
-        });
-        // Cancellation remains authoritative even if a transport ignores AbortSignal.
-        if (this.active !== active) return 'cancelled';
-        this.completed += 1;
-        active.trace = {
-          ...active.trace,
-          model: reply.model,
-          rawResponse: reply.rawResponse,
-          response: reply.content,
-          choiceId: attemptedChoiceId(reply.content),
-          durationMs: reply.elapsedMs,
-          promptTokens: reply.metrics.promptTokens,
-          outputTokens: reply.metrics.outputTokens,
-        };
-
+        let turn = prepareResidentTurn(this.hooks.getWorld(), resident, { ...options, now: requestedAt });
         let result: ReturnType<typeof applyResidentDecision> | undefined;
         let rejection = '';
-        try {
-          const { choiceId, decision } = resolveResidentChoice(reply.content, turn.choices);
-          active.trace = { ...active.trace, choiceId, decision };
-          // Re-check against the latest world, using the arguments selected from the original catalog.
-          result = applyResidentDecision(this.hooks.getWorld(), resident, decision, {
-            ...options, now: now(), requestId: active.trace.id,
-          });
-          rejection = result.description;
-        } catch (error) {
-          rejection = error instanceof Error ? error.message : '모델의 행동 선택을 해석할 수 없습니다.';
+
+        const publishPending = (trace: AiTrace) => {
+          active.trace = trace;
+          this.hooks.onTrace(active.trace);
+          this.hooks.onStatus({ phase: 'thinking', resident, completed: this.completed });
+        };
+        if (twoStage) {
+          const intent = prepareCategoryRequest(turn, resident);
+          const messages = correction ? [...intent.messages, {
+            role: 'user' as const,
+            content: JSON.stringify({ correction, instruction: 'Choose a category again given this feedback.' }),
+          }] : intent.messages;
+          const category = { available: intent.categories, input: JSON.stringify(messages, null, 2) };
+          publishPending({ ...active.trace, category });
+          if (this.active !== active) return 'cancelled';
+          const reply = await request({ ...settings, messages, schema: intent.schema, signal: active.controller.signal });
+          if (this.active !== active) return 'cancelled';
+          this.completed += 1;
+          const categoryReply = {
+            ...category, model: reply.model, response: reply.content,
+            rawResponse: reply.rawResponse, durationMs: reply.elapsedMs,
+          };
+          active.trace = { ...active.trace, category: categoryReply };
+          try {
+            const selected = resolveCategory(reply.content, intent.categories);
+            active.trace = { ...active.trace, category: { ...categoryReply, selected } };
+            turn = restrictTurnToCategory(turn, selected);
+          } catch (error) {
+            rejection = error instanceof Error ? error.message : '행동 종류를 해석할 수 없습니다.';
+            active.trace = { ...active.trace, category: { ...categoryReply, result: rejection } };
+          }
+        }
+
+        if (!rejection) {
+          const messages = correction
+            ? [...turn.messages, {
+              role: 'user' as const,
+              content: JSON.stringify({
+                correction,
+                instruction: 'Choose again from the current choices. Return only choice, text, memory.',
+              }),
+            }]
+            : turn.messages;
+          publishPending({ ...active.trace, input: JSON.stringify(messages, null, 2), offeredChoices: turn.choices });
+          if (this.active !== active) return 'cancelled';
+          const reply = await request({ ...settings, messages, schema: turn.schema, signal: active.controller.signal });
+          if (this.active !== active) return 'cancelled';
+          this.completed += 1;
+          active.trace = {
+            ...active.trace,
+            model: reply.model,
+            rawResponse: reply.rawResponse,
+            response: reply.content,
+            choiceId: attemptedChoiceId(reply.content),
+            durationMs: reply.elapsedMs,
+            promptTokens: reply.metrics.promptTokens,
+            outputTokens: reply.metrics.outputTokens,
+          };
+          try {
+            const { choiceId, decision } = resolveResidentChoice(reply.content, turn.choices);
+            active.trace = { ...active.trace, choiceId, decision };
+            // Re-check the chosen action against the latest world before applying it.
+            result = applyResidentDecision(this.hooks.getWorld(), resident, decision, {
+              ...options, now: now(), requestId: active.trace.id,
+            });
+            rejection = result.description;
+          } catch (error) {
+            rejection = error instanceof Error ? error.message : '모델의 행동 선택을 해석할 수 없습니다.';
+          }
         }
 
         if (result?.accepted) {

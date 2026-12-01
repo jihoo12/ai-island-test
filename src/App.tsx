@@ -28,7 +28,9 @@ function loadAiSettings(): AiSettings {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? 'null') as AiSettings | null;
     if (saved && typeof saved.model === 'string' && saved.model.trim() &&
       typeof saved.endpoint === 'string' && saved.endpoint.trim() &&
-      Number.isFinite(saved.timeoutMs) && saved.timeoutMs >= 5000 && saved.timeoutMs <= 180_000) return saved;
+      Number.isFinite(saved.timeoutMs) && saved.timeoutMs >= 5000 && saved.timeoutMs <= 180_000) {
+      return { ...saved, selectionMode: saved.selectionMode === 'two-stage' ? 'two-stage' : 'flat' };
+    }
   } catch { /* Use local defaults. */ }
   return defaults;
 }

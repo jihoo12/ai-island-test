@@ -402,3 +402,68 @@ test('an applied turn resets the consecutive rejection streak', async () => {
   assert.equal(h.world.step, 1);
   assert.equal(h.statuses.at(-1)?.phase, 'ready');
 });
+
+const twoStageSettings = { ...settings, selectionMode: 'two-stage' as const };
+
+test('two-stage turns present categories first, then restrict choices without applying the category', async () => {
+  const h = harness(async (req) => {
+    const schema = req.schema as { properties: Record<string, { enum?: string[] }> };
+    const view = JSON.parse(req.messages[1].content);
+    assert.equal(h.world.step, 0);
+    if (schema.properties.category) {
+      assert.equal(view.legal_choices, undefined);
+      assert.ok(view.available_categories.some((entry: { id: string }) => entry.id === 'social'));
+      assert.ok(schema.properties.category.enum?.includes('social'));
+      return reply('{"category":"social"}');
+    }
+    assert.equal(view.selected_category, 'social');
+    assert.deepEqual(schema.properties.choice.enum, view.legal_choices);
+    assert.ok(view.legal_choices.every((id: string) => id.startsWith('say:') || id.startsWith('give:')));
+    return reply(selection('say:모두', '같이 바다를 볼까요?'));
+  });
+  assert.equal(await h.runner.run('Nori', twoStageSettings, options), 'applied');
+  assert.equal(h.world.step, 1);
+  const log = completedTraces(h);
+  assert.equal(log.length, 1);
+  assert.equal(log[0].protocol, 'legal-choice-two-stage-v1');
+  assert.equal(log[0].category?.selected, 'social');
+  assert.equal(log[0].choiceId, 'say:모두');
+  assert.equal(h.statuses.at(-1)?.completed, 2);
+});
+
+test('invalid category never triggers a guessed action and is retried once', async () => {
+  let calls = 0;
+  const h = harness(async () => { calls++; return reply('{"category":"unknown"}'); });
+  assert.equal(await h.runner.run('Nori', twoStageSettings, options), 'rejected');
+  assert.equal(calls, 2);
+  assert.equal(h.world.step, 0);
+  const logs = completedTraces(h);
+  assert.equal(logs.length, 2);
+  assert.ok(logs.every((trace) => trace.status === 'rejected' && trace.category?.result));
+  assert.equal(logs[1].retryOf, logs[0].id);
+});
+
+test('a move returned after choosing social is rejected without acting', async () => {
+  let calls = 0;
+  const h = harness(async () => {
+    calls++;
+    return calls % 2 === 1 ? reply('{"category":"social"}') : reply(selection('move:4:5'));
+  });
+  assert.equal(await h.runner.run('Nori', twoStageSettings, options), 'rejected');
+  assert.equal(calls, 4);
+  assert.equal(h.world.step, 0);
+  assert.ok(completedTraces(h).every((trace) => trace.status === 'rejected'));
+});
+
+test('cancellation during category generation suppresses the second stage', async () => {
+  const pending = deferred<OllamaChatResult>();
+  let calls = 0;
+  const h = harness(async () => { calls++; return pending.promise; });
+  const running = h.runner.run('Nori', twoStageSettings, options);
+  h.runner.cancel();
+  pending.resolve(reply('{"category":"rest"}'));
+  assert.equal(await running, 'cancelled');
+  assert.equal(calls, 1);
+  assert.equal(h.world.step, 0);
+  assert.equal(completedTraces(h).at(-1)?.status, 'cancelled');
+});
