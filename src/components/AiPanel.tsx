@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Save } from 'lucide-react';
+import { MODEL_PRESETS, summarizeTracesByModel } from '../ai/modelComparison';
 import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai';
 
 interface AiPanelProps {
@@ -119,6 +120,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
     total[trace.status] += 1;
     return total;
   }, { pending: 0, applied: 0, rejected: 0, error: 0, cancelled: 0 });
+  const perModel = summarizeTracesByModel(traces);
   const exportTraces = () => {
     const data = JSON.stringify({ exportedAt: new Date().toISOString(), settingsAtExport: settings, traces }, null, 2);
     const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
@@ -141,6 +143,21 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
           onChangeSettings({ model: model.trim(), endpoint: endpoint.trim(), timeoutMs: timeout * 1000 });
         }}
       >
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Qwen3 모델 선택">
+          {MODEL_PRESETS.map((preset) => (
+            <button
+              key={preset.model}
+              type="button"
+              onClick={() => setModel(preset.model)}
+              aria-pressed={model.trim() === preset.model}
+              disabled={busy}
+              className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-[#bed8c9] hover:bg-white/5 aria-pressed:border-[#6bb79a] aria-pressed:bg-[#23483b] disabled:opacity-40"
+            >
+              {preset.label}
+            </button>
+          ))}
+          <span className="text-[11px] text-[#9bb3a6]">현재 사용: <code>{settings.model}</code></span>
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.5fr_90px_auto] sm:items-end">
           <label className="space-y-1 text-[11px] text-[#9eb9aa]">
             <span>Ollama 모델</span>
@@ -165,7 +182,7 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
         <summary className="cursor-pointer text-xs font-medium text-[#cde6d8]">로컬 Ollama 실행 안내</summary>
         <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-[#a9c5b5]">
           <p>앱 개발 서버를 실행하는 컴퓨터에서 Ollama를 준비하세요. Ollama가 이미 실행 중이면 그대로 사용하고, 실행 중이 아니면 서버를 켜 둔 뒤 다른 터미널에서 모델을 내려받으세요.</p>
-          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b'}</pre>
+          <pre className="overflow-auto rounded-lg bg-black/25 px-2.5 py-2 font-mono text-[#d6ecde]">{'ollama serve\n# 다른 터미널에서\nollama pull qwen3:0.6b\n# 4B 비교 시 추가로\nollama pull qwen3:4b'}</pre>
           <p>기본 주소 <code>/ollama/api/chat</code>은 개발 서버의 로컬 Ollama 프록시를 사용합니다. 준비되면 자율 관찰 탭의 <strong>관찰 시작</strong> 또는 <strong>모델 1회</strong>를 누르세요.</p>
           <p>연결 실패는 관찰을 정지시킵니다. 모델 결정이 거절되면 이유를 전달해 한 번만 보정 요청하고, 두 응답을 각각 기록합니다. 실패한 결정을 대신 만들어 실행하지 않습니다.</p>
           <p><strong>모델 1회</strong>는 한 턴 판단이며 보정 요청을 포함해 모델을 최대 두 번 호출합니다. 최초·보정 응답이 모두 거절된 턴이 3회 연속이면 관찰과 대기 요청을 정지합니다.</p>
@@ -186,6 +203,16 @@ export function AiPanel({ settings, status, traces, onChangeSettings }: AiPanelP
           <span className={TRACE_COLORS.cancelled}>취소 {counts.cancelled}</span>
           {counts.pending > 0 && <span className={TRACE_COLORS.pending}>응답 대기 {counts.pending}</span>}
         </div>
+        {perModel.length > 1 && (
+          <ul className="space-y-1 text-[11px] text-[#bed8c9]" aria-label="모델별 요청 처리 현황">
+            {perModel.map((row) => (
+              <li key={row.model} className="flex flex-wrap gap-x-2">
+                <code className="break-all">{row.model}</code>
+                <span>실행 {row.applied} · 거절 {row.rejected} · 오류 {row.error} · 취소 {row.cancelled} · 대기 {row.pending}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <p className="text-[11px] leading-relaxed text-[#94afa0]">보관 중인 최근 100건 기준이며 보정 재요청도 별도로 셉니다. 실행은 검증을 통과해 반영됐다는 뜻이며, 내용의 품질 평가는 아닙니다.</p>
       </div>
       <div className="space-y-2">
