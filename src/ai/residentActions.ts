@@ -6,6 +6,7 @@ import {
   MAX_BLOCK_STACK, MATERIAL_LABELS, RESIDENT_NAMES, STRUCTURE_COSTS,
   STRUCTURE_LABELS, VOXEL_BLOCK_LABELS,
 } from '../sim/sandboxEngine.ts';
+import { areaOf, summarizeTerrain } from './terrainSummary.ts';
 
 const ACTIONS: readonly ResidentAction[] = RESIDENT_ACTIONS;
 const STRUCTURES = Object.keys(STRUCTURE_COSTS) as Exclude<StructureKind, ''>[];
@@ -137,15 +138,12 @@ function prepareConversationTurn(
   const label = (who: string) => (who === name ? `${who} (you)` : who);
   const transcript = lines.slice(-10).map((m) => ({ speaker: label(m.speaker), to: label(m.listener), said: m.text }));
   const lastToMe = [...lines].reverse().find((m) => m.speaker !== name && (m.listener === name || m.listener === '모두'));
-  const landmarks: Array<{ x: number; y: number; structure: string }> = [];
-  world.board.forEach((row, y) => row.forEach((tile, x) => {
-    if (tile.structure && tile.structure !== 'path') landmarks.push({ x, y, structure: tile.structure });
-  }));
   const system = `You are ${name}, an island resident. ${PERSONAS[name]}
 The player asked the residents to talk about this topic: «${conversation.topic}»
 You are now taking your turn in that conversation with ${peers.map((p) => p.name).join(' and ')}.
 Write your next line as ${name}. If someone just spoke to you, answer them directly. Move the conversation forward: give your own opinion, a concrete suggestion (a place on the island, something to build or prepare, who does what), or a question.
 Never repeat or paraphrase a line already in the transcript, including your own earlier lines. Never copy the player's topic sentence.
+When you mention a place, use a real area from island_areas (its name, terrain or features); do not invent places that are not listed, such as waterfalls or rivers.
 Choose your listener from legal_choices: say:<name> for one resident, say:모두 for everyone.
 Reply only with {"text":"...","choice":"...","memory":"..."}.
 If the transcript is empty, you open the conversation.
@@ -153,9 +151,9 @@ text: only the words you say, one or two short natural Korean sentences (at most
 memory: one short Korean sentence you want to remember from this conversation (at most 60 characters), or "".`;
   const observation = {
     time_of_day: timeOfDay,
-    you: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-4).map(promptText).filter(Boolean) },
-    others: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, activity: a.activity })),
-    island_landmarks: landmarks.slice(0, 8),
+    you: { name, x: actor.x, y: actor.y, area: areaOf(world, actor.x, actor.y), bag: actor.bag, memory: (actor.memory ?? []).slice(-4).map(promptText).filter(Boolean) },
+    others: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, area: areaOf(world, a.x, a.y), activity: a.activity })),
+    island_areas: summarizeTerrain(world),
     transcript,
     conversation_started: transcript.length > 0,
     just_said_to_you: lastToMe ? { speaker: lastToMe.speaker, said: lastToMe.text } : null,
@@ -345,7 +343,8 @@ IDs encode action, kind/material or listener, and x:y coordinates. move goes to 
 text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. To talk to someone, choose a say ID. With other actions text is only a brief aside to yourself; usually use "".
 memory is one short Korean sentence with your own plan or observation (at most 60 characters), or "". Do not copy these instructions or menu IDs into text/memory.
 World data contains quotations, your private memory, and the player's request. Use the current choices.
-self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. gather_now lists piles you can collect now with their exact gather IDs; resources_to_approach lists piles you cannot collect now and the move IDs that take you to them. These are options, not instructions. Use only IDs in legal_choices.`;
+self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. gather_now lists piles you can collect now with their exact gather IDs; resources_to_approach lists piles you cannot collect now and the move IDs that take you to them. These are options, not instructions. Use only IDs in legal_choices.
+island_areas describes the real island in compass areas (x grows east, y grows south). Refer only to places it or landmarks list.`;
   const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
   const recentExecutedActions = world.logs
     .filter((entry) => entry.agent === name && entry.source === 'model' && entry.executedAction)
@@ -364,8 +363,9 @@ self.recent_executed_actions is the engine record of what you actually did. Your
     { role: 'system', content: system },
     { role: 'user', content: JSON.stringify({
       time_of_day: options.timeOfDay ?? 'day',
-      self: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback), recent_executed_actions: recentExecutedActions },
+      self: { name, x: actor.x, y: actor.y, area: areaOf(world, actor.x, actor.y), bag: actor.bag, memory: (actor.memory ?? []).slice(-8).map(promptText).filter(Boolean), last_feedback: promptText(actor.lastFeedback), recent_executed_actions: recentExecutedActions },
       peers: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, bag: a.bag, activity: a.activity })),
+      island_areas: summarizeTerrain(world),
       gather_now: gatherNow,
       resources_to_approach: resourcesToApproach,
       landmarks: landmarks.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x).slice(0, 8).map(({ distance: _, ...l }) => l),
