@@ -4,6 +4,7 @@ export const MODEL_PRESETS = [
   { model: 'qwen3:0.6b', label: 'Qwen3 0.6B · 기준' },
   { model: 'qwen3:4b', label: 'Qwen3 4B' },
   { model: 'gemma3:4b', label: 'Gemma 3 4B' },
+  { model: 'gemma4:e4b', label: 'Gemma 4 E4B' },
 ] as const;
 
 export function summarizeTracesByModel(traces: readonly AiTrace[]) {
