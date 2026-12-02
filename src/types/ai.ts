@@ -70,7 +70,7 @@ export interface AiTrace {
   /** Catalog used by this exact request, retained even when the world changes. */
   offeredChoices?: ResidentChoice[];
   choiceId?: string;
-  protocol?: 'legal-choice-v1' | 'legal-choice-two-stage-v1';
+  protocol?: 'legal-choice-v1' | 'legal-choice-two-stage-v1' | 'conversation-v1';
   category?: CategoryTrace;
   attempt?: 1 | 2;
   retryOf?: string;

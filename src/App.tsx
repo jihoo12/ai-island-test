@@ -35,7 +35,7 @@ function loadAiSettings(): AiSettings {
   return defaults;
 }
 
-interface QueuedRequest { resident: ResidentName; instruction?: string }
+interface QueuedRequest { resident: ResidentName; instruction?: string; conversation?: { id: number; topic: string } }
 
 export default function App() {
   const [world, setWorld] = useState<IslandWorldState>(loadSavedWorld);
@@ -119,7 +119,7 @@ export default function App() {
       const current = controls.current;
       const outcome = await runner.run(task.resident, current.aiSettings, {
         aiBuildPace: current.aiBuildPace, speed: current.speed,
-        timeOfDay: current.timeOfDay, instruction: task.instruction,
+        timeOfDay: current.timeOfDay, instruction: task.instruction, conversation: task.conversation,
       });
       if (disposed || outcome === 'cancelled') return;
       if (outcome === 'error' || outcome === 'blocked') {
@@ -165,11 +165,12 @@ export default function App() {
     invalidate('새 대화 요청으로 이전 추론을 취소했습니다.');
     const subject = topic?.trim().slice(0, 80) || '이 섬에서 지금 하고 싶은 일';
     recordInstruction(`주민들에게 대화 요청: ${subject}`);
-    // Schedule speakers only. Every turn is generated after observing earlier actual replies.
-    updateQueue(Array.from({ length: 2 }, () => RESIDENT_NAMES.map((resident) => ({
-      resident,
-      instruction: `Discuss this user topic with the other residents: ${subject}. Select a say:... value from legal_choices, reply to the latest actual speech, and write your own short Korean sentence in text.`,
-    }))).flat());
+    // Schedule speakers only. Every turn reads the shared transcript of this conversation id.
+    const conversation = {
+      id: Math.max(0, ...worldRef.current.speechHistory.map((m) => m.conversationId)) + 1,
+      topic: subject,
+    };
+    updateQueue(Array.from({ length: 2 }, () => RESIDENT_NAMES.map((resident) => ({ resident, conversation }))).flat());
   }, [invalidate, recordInstruction, updateQueue]);
 
   const handleTriggerFestival = useCallback(() => {

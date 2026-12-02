@@ -59,6 +59,8 @@ export interface OllamaChatRequest {
   endpoint?: string;
   model?: string;
   timeoutMs?: number;
+  /** Sampling temperature; defaults to 0.4 for action selection. */
+  temperature?: number;
   signal?: AbortSignal;
   /** Dependency injection for tests; production uses the browser's fetch. */
   fetchImpl?: typeof fetch;
@@ -139,7 +141,7 @@ export async function requestOllamaChat(request: OllamaChatRequest): Promise<Oll
         stream: false,
         think: false,
         keep_alive: '5m',
-        options: { temperature: 0.4, num_ctx: 8192, num_predict: 512 },
+        options: { temperature: request.temperature ?? 0.4, num_ctx: 8192, num_predict: 512 },
       }),
     });
     status = response.status;

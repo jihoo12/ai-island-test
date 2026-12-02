@@ -2,7 +2,8 @@ import type { AiRuntimeStatus, AiSettings, AiTrace } from '../types/ai.ts';
 import type { AiBuildPace, IslandWorldState, ResidentName, TimeOfDay } from '../types/sandbox.ts';
 import { OllamaRequestError, requestOllamaChat } from './ollamaClient.ts';
 import { prepareCategoryRequest, resolveCategory, restrictTurnToCategory } from './actionCategories.ts';
-import { applyResidentDecision, prepareResidentTurn, resolveResidentChoice } from './residentActions.ts';
+import { applyResidentDecision, conversationFormatError, normalizeLine, prepareResidentTurn, resolveResidentChoice } from './residentActions.ts';
+import type { ConversationContext } from './residentActions.ts';
 
 type Sound = 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none';
 export type RunOutcome = 'applied' | 'rejected' | 'blocked' | 'error' | 'cancelled' | 'busy';
@@ -22,6 +23,8 @@ interface RunOptions {
   speed?: number;
   instruction?: string;
   timeOfDay?: TimeOfDay;
+  /** Set for user-started discussions: the turn only chooses a listener and writes a line. */
+  conversation?: ConversationContext;
 }
 
 /** One request in flight, three independent resident memories, no scripted fallback. */
@@ -63,8 +66,12 @@ export class ResidentAgentRunner {
     if (this.active) return 'busy';
     const now = this.hooks.now ?? Date.now;
     const startedAt = now();
-    const twoStage = settings.selectionMode === 'two-stage';
-    const protocol = twoStage ? 'legal-choice-two-stage-v1' as const : 'legal-choice-v1' as const;
+    const conversing = options.conversation !== undefined;
+    // A conversation turn offers only say choices, so a category stage would add nothing.
+    const twoStage = settings.selectionMode === 'two-stage' && !conversing;
+    const protocol = conversing ? 'conversation-v1' as const
+      : twoStage ? 'legal-choice-two-stage-v1' as const : 'legal-choice-v1' as const;
+    const temperature = conversing ? 0.7 : undefined;
     const request = this.hooks.request ?? requestOllamaChat;
     const active = {
       controller: new AbortController(),
@@ -145,13 +152,15 @@ export class ResidentAgentRunner {
               role: 'user' as const,
               content: JSON.stringify({
                 correction,
-                instruction: 'Choose again from the current choices. Return only choice, text, memory.',
+                instruction: conversing
+                  ? 'Write a new line that does not repeat the transcript. Return only text, choice, memory.'
+                  : 'Choose again from the current choices. Return only choice, text, memory.',
               }),
             }]
             : turn.messages;
           publishPending({ ...active.trace, input: JSON.stringify(messages, null, 2), offeredChoices: turn.choices });
           if (this.active !== active) return 'cancelled';
-          const reply = await request({ ...settings, messages, schema: turn.schema, signal: active.controller.signal });
+          const reply = await request({ ...settings, messages, schema: turn.schema, temperature, signal: active.controller.signal });
           if (this.active !== active) return 'cancelled';
           this.completed += 1;
           active.trace = {
@@ -167,6 +176,12 @@ export class ResidentAgentRunner {
           try {
             const { choiceId, decision } = resolveResidentChoice(reply.content, turn.choices);
             active.trace = { ...active.trace, choiceId, decision };
+            const formatError = conversing ? conversationFormatError(decision.text) : undefined;
+            if (formatError) throw new Error(formatError);
+            const line = normalizeLine(decision.text);
+            if (line && turn.spokenLines?.some((spoken) => normalizeLine(spoken) === line)) {
+              throw new Error('This line repeats one already spoken in the conversation. Say something new.');
+            }
             // Re-check the chosen action against the latest world before applying it.
             result = applyResidentDecision(this.hooks.getWorld(), resident, decision, {
               ...options, now: now(), requestId: active.trace.id,

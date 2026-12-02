@@ -31,7 +31,7 @@ const codeClass = 'mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rou
 
 function TraceEntry({ trace }: { trace: AiTrace }) {
   const time = new Date(trace.at).toLocaleTimeString('ko-KR', { hour12: false });
-  const selectionProtocol = trace.protocol === 'legal-choice-v1' || trace.protocol === 'legal-choice-two-stage-v1';
+  const selectionProtocol = trace.protocol === 'legal-choice-v1' || trace.protocol === 'legal-choice-two-stage-v1' || trace.protocol === 'conversation-v1';
   const selectedChoice = trace.offeredChoices?.find((choice) => choice.id === trace.choiceId);
   const showReason = trace.status === 'rejected' || trace.status === 'error' || trace.status === 'cancelled';
   return (

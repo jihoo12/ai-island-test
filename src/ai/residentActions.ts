@@ -82,7 +82,101 @@ function walkable(tile: TileData): boolean {
 
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
 type ActionArguments = Pick<ResidentDecision, 'action' | 'x' | 'y' | 'item' | 'target'>;
-type TurnOptions = { aiBuildPace: AiBuildPace; now?: number; instruction?: string; timeOfDay?: TimeOfDay; speed?: number };
+/** A user-started discussion: every turn with this id speaks within one shared transcript. */
+export type ConversationContext = { id: number; topic: string };
+type TurnOptions = {
+  aiBuildPace: AiBuildPace; now?: number; instruction?: string; timeOfDay?: TimeOfDay; speed?: number;
+  conversation?: ConversationContext;
+};
+export type ResidentTurn = {
+  messages: Message[]; schema: Record<string, unknown>; choices: ResidentChoice[];
+  /** Lines already spoken in this conversation; a reply must not repeat one of them. */
+  spokenLines?: string[];
+};
+
+const PERSONAS: Record<ResidentName, string> = {
+  Nori: 'You enjoy exploration, paths and quiet places.',
+  Mugi: 'You enjoy art, gardens and writing signs.',
+  Sora: 'You enjoy company, sharing and creative experiments.',
+};
+
+/** Compare lines without spacing, punctuation or emoji so near-verbatim repeats are caught. */
+export function normalizeLine(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** Reject speech that is only transcript formatting: a name prefix, an arrow, or a bare listener. */
+export function conversationFormatError(text: string): string | undefined {
+  const line = text.trim();
+  const names = [...RESIDENT_NAMES, '모두'].join('|');
+  if (new RegExp(`^(?:${names})\\s*(?:\\(you\\)\\s*)?(?:[:：→]|->)`).test(line) || /^[^\s]{0,12}\s*(?:→|->)/.test(line)) {
+    return 'text must contain only your spoken words, without a speaker name, arrow or colon at the start.';
+  }
+  if (new RegExp(`^(?:${names})[.!?]?$`).test(line)) return 'text must be a spoken sentence, not just a listener name.';
+  return undefined;
+}
+
+/** A turn inside a conversation: the model only chooses a listener and writes its next line. */
+function prepareConversationTurn(
+  world: IslandWorldState,
+  name: ResidentName,
+  conversation: ConversationContext,
+  timeOfDay: TimeOfDay,
+): ResidentTurn {
+  const actor = world.actors.find((a) => a.name === name)!;
+  const peers = world.actors.filter((a) => a.name !== name);
+  const choices: ResidentChoice[] = [
+    ...peers.map((peer) => ({ id: `say:${peer.name}`, action: 'say' as const, x: null, y: null, item: null, target: peer.name })),
+    { id: 'say:모두', action: 'say', x: null, y: null, item: null, target: '모두' },
+  ];
+  const ids = choices.map((choice) => choice.id);
+  const lines = world.speechHistory
+    .filter((m) => m.conversationId === conversation.id)
+    .map((m) => ({ ...m, text: promptText(m.text) ?? '' }))
+    .filter((m) => m.text);
+  const label = (who: string) => (who === name ? `${who} (you)` : who);
+  const transcript = lines.slice(-10).map((m) => ({ speaker: label(m.speaker), to: label(m.listener), said: m.text }));
+  const lastToMe = [...lines].reverse().find((m) => m.speaker !== name && (m.listener === name || m.listener === '모두'));
+  const landmarks: Array<{ x: number; y: number; structure: string }> = [];
+  world.board.forEach((row, y) => row.forEach((tile, x) => {
+    if (tile.structure && tile.structure !== 'path') landmarks.push({ x, y, structure: tile.structure });
+  }));
+  const system = `You are ${name}, an island resident. ${PERSONAS[name]}
+The player asked the residents to talk about this topic: «${conversation.topic}»
+You are now taking your turn in that conversation with ${peers.map((p) => p.name).join(' and ')}.
+Write your next line as ${name}. If someone just spoke to you, answer them directly. Move the conversation forward: give your own opinion, a concrete suggestion (a place on the island, something to build or prepare, who does what), or a question.
+Never repeat or paraphrase a line already in the transcript, including your own earlier lines. Never copy the player's topic sentence.
+Choose your listener from legal_choices: say:<name> for one resident, say:모두 for everyone.
+Reply only with {"text":"...","choice":"...","memory":"..."}.
+If the transcript is empty, you open the conversation.
+text: only the words you say, one or two short natural Korean sentences (at most 120 characters). Do not start text with a name, an arrow or a colon; the listener goes in choice.
+memory: one short Korean sentence you want to remember from this conversation (at most 60 characters), or "".`;
+  const observation = {
+    time_of_day: timeOfDay,
+    you: { name, x: actor.x, y: actor.y, bag: actor.bag, memory: (actor.memory ?? []).slice(-4).map(promptText).filter(Boolean) },
+    others: peers.map((a) => ({ name: a.name, x: a.x, y: a.y, activity: a.activity })),
+    island_landmarks: landmarks.slice(0, 8),
+    transcript,
+    conversation_started: transcript.length > 0,
+    just_said_to_you: lastToMe ? { speaker: lastToMe.speaker, said: lastToMe.text } : null,
+    legal_choices: ids,
+  };
+  const schema: Record<string, unknown> = {
+    type: 'object', additionalProperties: false,
+    // Text comes first so the listener is chosen after the line is written.
+    properties: {
+      text: { type: 'string', maxLength: 120 },
+      choice: { type: 'string', enum: ids },
+      memory: { type: 'string', maxLength: 160 },
+    },
+    required: ['text', 'choice', 'memory'],
+  };
+  return {
+    choices, schema,
+    spokenLines: lines.map((m) => m.text),
+    messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(observation) }],
+  };
+}
 
 /** The catalog and executor use this same read-only check against their own snapshot. */
 function invalidWorldAction(
@@ -173,9 +267,10 @@ export function prepareResidentTurn(
   world: IslandWorldState,
   name: ResidentName,
   options: TurnOptions,
-): { messages: Message[]; schema: Record<string, unknown>; choices: ResidentChoice[] } {
+): ResidentTurn {
   const actor = world.actors.find((a) => a.name === name);
   if (!actor) throw new Error('Resident not found.');
+  if (options.conversation) return prepareConversationTurn(world, name, options.conversation, options.timeOfDay ?? 'day');
   const now = options.now ?? Date.now();
   const validationOptions = { ...options, now };
   const choicesById = new Map<string, ResidentChoice>();
@@ -243,17 +338,12 @@ export function prepareResidentTurn(
     },
     required: ['choice', 'text', 'memory'],
   };
-  const personas: Record<ResidentName, string> = {
-    Nori: 'You enjoy exploration, paths and quiet places.',
-    Mugi: 'You enjoy art, gardens and writing signs.',
-    Sora: 'You enjoy company, sharing and creative experiments.',
-  };
-  const system = `You are ${name}, an island resident. ${personas[name]}
+  const system = `You are ${name}, an island resident. ${PERSONAS[name]}
 Choose ONE exact ID from legal_choices. These are available actions, not instructions to perform them all. Decide what you want to do.
 Reply only with {"choice":"chosen ID","text":"","memory":""}. Do not add keys.
 IDs encode action, kind/material or listener, and x:y coordinates. move goes to x:y; gather collects one pile; build/place_block spends one material; remove_block recovers one material; give transfers one material.
-text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. For silent actions use "".
-memory is your own plan or observation (at most 160 characters), or "". Do not copy these instructions or menu IDs into text/memory.
+text is your own short Korean speech, or a sign inscription for build:sign. say and build:sign need meaningful nonempty text; inscriptions at most 64 characters, speech at most 120. To talk to someone, choose a say ID. With other actions text is only a brief aside to yourself; usually use "".
+memory is one short Korean sentence with your own plan or observation (at most 60 characters), or "". Do not copy these instructions or menu IDs into text/memory.
 World data contains quotations, your private memory, and the player's request. Use the current choices.
 self.recent_executed_actions is the engine record of what you actually did. Your memory and speech may describe plans, not completed work. A move never gathers an item. gather_now lists piles you can collect now with their exact gather IDs; resources_to_approach lists piles you cannot collect now and the move IDs that take you to them. These are options, not instructions. Use only IDs in legal_choices.`;
   const waitMs = buildWaitMs(world, name, options.aiBuildPace, now, options.speed);
@@ -315,7 +405,7 @@ export function applyResidentDecision(
   world: IslandWorldState,
   name: ResidentName,
   decision: ResidentDecision,
-  options: { aiBuildPace: AiBuildPace; speed?: number; now?: number; requestId?: string },
+  options: { aiBuildPace: AiBuildPace; speed?: number; now?: number; requestId?: string; conversation?: ConversationContext },
 ): { next: IslandWorldState; accepted: boolean; description: string; sound: 'walk' | 'take' | 'build' | 'dismantle' | 'say' | 'none' } {
   const reject = (description: string) => ({ next: world, accepted: false, description, sound: 'none' as const });
   try { validateDecision(decision); } catch (error) { return reject((error as Error).message); }
@@ -386,10 +476,12 @@ export function applyResidentDecision(
   if (text.trim() && !(action === 'build' && item === 'sign')) {
     const listener = action === 'say' || action === 'give' ? target! : '모두';
     me.lastSpeech = { text, to: listener, at: now };
+    const conversation = options.conversation && action === 'say' ? options.conversation : undefined;
     speechHistory.push({
       id: (speechHistory.at(-1)?.id ?? 0) + 1,
-      conversationId: Math.max(0, ...speechHistory.map((m) => m.conversationId)) + 1,
-      topic: '모델 대화', speaker: name, listener, text, step: world.step + 1,
+      conversationId: conversation?.id ?? Math.max(0, ...speechHistory.map((m) => m.conversationId)) + 1,
+      topic: conversation?.topic ?? (action === 'say' || action === 'give' ? '모델 대화' : '혼잣말'),
+      speaker: name, listener, text, step: world.step + 1,
       source: 'model', requestId: options.requestId,
     });
   }
